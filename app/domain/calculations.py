@@ -285,12 +285,14 @@ def apply_magic_formula(data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     for item in eligible:
         item['magic_score'] = item['magic_rank_ey'] + item['magic_rank_roc']
         if n_eligible > 1:
-            item['magic_pct_ey'] = round(100.0 * (1.0 - (item['magic_rank_ey'] - 1) / (n_eligible - 1)), 1)
-            item['magic_pct_roc'] = round(100.0 * (1.0 - (item['magic_rank_roc'] - 1) / (n_eligible - 1)), 1)
+            pct_ey_raw = 100.0 * (1.0 - (item['magic_rank_ey'] - 1) / (n_eligible - 1))
+            pct_roc_raw = 100.0 * (1.0 - (item['magic_rank_roc'] - 1) / (n_eligible - 1))
         else:
-            item['magic_pct_ey'] = 100.0
-            item['magic_pct_roc'] = 100.0
-        item['magic_pct_score'] = round((item['magic_pct_ey'] + item['magic_pct_roc']) / 2.0, 1)
+            pct_ey_raw = 100.0
+            pct_roc_raw = 100.0
+        item['magic_pct_ey'] = round(pct_ey_raw, 1)
+        item['magic_pct_roc'] = round(pct_roc_raw, 1)
+        item['magic_pct_score'] = round((pct_ey_raw + pct_roc_raw) / 2.0, 1)
 
     # 4. Final Magic Rank: lower score is better; ties broken by higher ebit_ev, then roc_gb
     sorted_final = sorted(

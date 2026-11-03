@@ -8,6 +8,8 @@ Welcome to the **Intrinsic Valuation API & Dashboard (V3)**. This application ag
 
 | Feature | Description |
 |---------|-------------|
+| **Earnings Yield & Magic Formula** | E/P (%) and Joel Greenblatt's Magic Formula with 0–100 percentile score badges and constituent sub-ranks (`EY #A · ROC #B`) |
+| **About App Interactive Tab** | In-app rendered documentation with live Mermaid diagrams served via `/api/readme` and `/assets` static mount |
 | **Valuation Grid View** | Visual donut-chart cards showing P/E, P/S, P/FCF, and P/NWC ratios as concentric rings against Market Cap — available on BR Stocks, US Stocks, and US REITs |
 | **Card Dismiss / Exclude** | Remove any security from the grid with a ✕ button; exclusions persist in localStorage config |
 | **US REITs Grid + Ranking** | US REITs tab now supports the full grid view and stock-type ranking algorithm with rank badges (🏆🏅🥉) |
@@ -116,7 +118,7 @@ sequenceDiagram
 
 The Brazilian stocks tab uses Yahoo Finance fundamentals. It calculates Free Cash Flow (FCF) dynamically from TTM financial statements and applies a strict ranking algorithm (prioritizing low PEG, low P/FCF, and high ROE).
 * **Earnings Yield (E/P)**: Evaluates earnings generation relative to market price (`EPS / Price × 100`).
-* **Joel Greenblatt's Magic Formula**: Computes relative cross-sectional ranking combining `rank(EBIT / EV)` and `rank(EBIT / (NWC + Net PPE))`. Financial institutions and banks lacking traditional working capital are gracefully excluded (`–`).
+* **Joel Greenblatt's Magic Formula**: Computes relative cross-sectional ranking combining `rank(EBIT / EV)` and `rank(EBIT / (NWC + Net PPE))`. Includes a normalized 0–100 percentile composite score (`(Pct_EY + Pct_ROC) / 2`) displayed with visual badges and sub-ranks (`EY #A · ROC #B`). Financial institutions and banks lacking traditional working capital are gracefully excluded (`–`).
 
 ![BR Stocks](assets/tab_br-stocks.png)
 

@@ -287,7 +287,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let headers = [];
 
         if (type === 'stock') {
-            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Magic Rank", "Magic Score (0-100)", "EBIT/EV (%)", "ROC (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Score"];
+            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Magic Rank", "Magic Score (0-100)", "EY (%ile)", "ROC (%ile)", "EBIT/EV (%)", "ROC (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Score"];
         } else if (type === 'reit') {
             if (currentTab === 'br-fiis') {
                 headers = ["Rank", "Ticker", "Name", "Segmento", "Price", "Ceiling Price", "Dividend Yield (%)", "FFO Yield (%)", "P/VP", "Div. CAGR (3y) (%)", "Min 52W", "Max 52W", "Val. (12M) (%)", "VP/Cota", "Liquidez (R$)", "Vacância (%)", "Sharpe Ratio", "Score"];
@@ -326,6 +326,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.push(escapeCSV(item.earnings_yield));
                 row.push(escapeCSV(item.magic_rank));
                 row.push(escapeCSV(item.magic_pct_score));
+                row.push(escapeCSV(item.magic_pct_ey));
+                row.push(escapeCSV(item.magic_pct_roc));
                 row.push(escapeCSV(item.ebit_ev));
                 row.push(escapeCSV(item.roc_gb));
                 row.push(escapeCSV(item.debt_ebit));
@@ -553,8 +555,8 @@ document.addEventListener('DOMContentLoaded', () => {
             applyViewMode();
         } catch (error) {
             if (error.name === 'AbortError') return;
-            let colspan = 10;
-            if (config.type === 'stock') colspan = 15;
+            let colspan = 17;
+            if (config.type === 'stock') colspan = 17;
             else if (config.type === 'reit' && currentTab === 'br-fiis') colspan = 17;
             else if (config.type === 'reit') colspan = 6;
             else if (config.type === 'news') colspan = 5;
@@ -1385,7 +1387,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderTableBody(data, type) {
         if (!data || data.length === 0) {
-            tableBody.innerHTML = `<tr><td colspan="10" style="text-align:center; color: var(--text-secondary)">NO DATA FOUND_</td></tr>`;
+            let cols = 17;
+            if (type === 'reit' && currentTab !== 'br-fiis') cols = 6;
+            else if (type === 'news') cols = 5;
+            tableBody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; color: var(--text-secondary)">NO DATA FOUND_</td></tr>`;
             return;
         }
 

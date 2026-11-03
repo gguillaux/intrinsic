@@ -1,8 +1,12 @@
+import asyncio
 import logging
+import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
+from starlette.staticfiles import StaticFiles
+
 from .api import routes
 from .database import init_db, db
 from .services.index_service import fetch_and_store_indices
@@ -17,7 +21,6 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-import asyncio
 
 async def _startup_data_fetch():
     loop = asyncio.get_running_loop()
@@ -52,9 +55,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-import os
-from starlette.staticfiles import StaticFiles
 
 app.include_router(routes.router, prefix="/api")
 

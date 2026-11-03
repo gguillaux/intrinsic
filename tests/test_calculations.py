@@ -187,7 +187,7 @@ class TestApplyMagicFormula:
         assert by_ticker["A"]["magic_rank"] == 1
         assert by_ticker["A"]["magic_pct_ey"] == 100.0
         assert by_ticker["A"]["magic_pct_roc"] == 66.7
-        assert by_ticker["A"]["magic_pct_score"] in (83.3, 83.4)
+        assert by_ticker["A"]["magic_pct_score"] == 83.3
 
         assert by_ticker["B"]["magic_rank_ey"] == 3
         assert by_ticker["B"]["magic_rank_roc"] == 1
@@ -195,7 +195,7 @@ class TestApplyMagicFormula:
         assert by_ticker["B"]["magic_rank"] == 2
         assert by_ticker["B"]["magic_pct_ey"] == 33.3
         assert by_ticker["B"]["magic_pct_roc"] == 100.0
-        assert by_ticker["B"]["magic_pct_score"] in (66.6, 66.7)
+        assert by_ticker["B"]["magic_pct_score"] == 66.7
 
         assert by_ticker["C"]["magic_rank_ey"] == 2
         assert by_ticker["C"]["magic_rank_roc"] == 3

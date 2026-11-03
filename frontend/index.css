@@ -456,6 +456,22 @@ tbody tr:hover .magic-sub {
     background-color: rgba(128, 128, 128, 0.1);
 }
 
+tbody tr:hover .magic-score-badge {
+    background-color: var(--bg-main);
+}
+
+tbody tr:hover .magic-score-high {
+    color: var(--success);
+}
+
+tbody tr:hover .magic-score-mid {
+    color: var(--accent);
+}
+
+tbody tr:hover .magic-score-low {
+    color: var(--text-secondary);
+}
+
 /* External Links Column */
 .links-cell {
     white-space: nowrap;
