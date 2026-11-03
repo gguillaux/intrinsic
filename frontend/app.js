@@ -287,7 +287,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let headers = [];
 
         if (type === 'stock') {
-            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Magic Rank", "Magic Score (0-100)", "EY (%ile)", "ROC (%ile)", "EBIT/EV (%)", "ROC (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Score"];
+            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "PEG Source", "EPS CAGR (%)", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Magic Rank", "Magic Score (0-100)", "EY (%ile)", "ROC (%ile)", "EBIT/EV (%)", "ROC (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Score"];
         } else if (type === 'reit') {
             if (currentTab === 'br-fiis') {
                 headers = ["Rank", "Ticker", "Name", "Segmento", "Price", "Ceiling Price", "Dividend Yield (%)", "FFO Yield (%)", "P/VP", "Div. CAGR (3y) (%)", "Min 52W", "Max 52W", "Val. (12M) (%)", "VP/Cota", "Liquidez (R$)", "Vacância (%)", "Sharpe Ratio", "Score"];
@@ -319,6 +319,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.push(escapeCSV(nameSub));
                 row.push(escapeCSV(item.price));
                 row.push(escapeCSV(item.peg));
+                row.push(escapeCSV(item.peg_source));
+                row.push(escapeCSV(item.eps_cagr));
                 row.push(escapeCSV(item.p_fcf));
                 row.push(escapeCSV(item.pe));
                 row.push(escapeCSV(item.p_a));
@@ -1484,6 +1486,32 @@ document.addEventListener('DOMContentLoaded', () => {
                     magicTooltip = 'N/A: Financials, holding companies, or missing capital/EBIT';
                 }
 
+                let pegDisplay = '-';
+                let pegTooltip = '';
+                if (item.peg != null) {
+                    const sourceTag = item.peg_source === 'yahoo' ? `<span style="font-size:0.75rem; vertical-align:super; opacity:0.8; margin-left:1px;" title="Source: Yahoo analyst forward estimates">ʸ</span>` : '';
+                    pegDisplay = `${formatNumber(item.peg)}${sourceTag}`;
+                    if (item.peg_source === 'computed') {
+                        pegTooltip = `PEG: ${formatNumber(item.peg)} = P/E (${formatNumber(item.pe)}) ÷ EPS CAGR (${formatPercent(item.eps_cagr)})\nSource: In-house calculation (annual financials)`;
+                    } else if (item.peg_source === 'yahoo') {
+                        pegTooltip = `PEG: ${formatNumber(item.peg)}\nSource: Yahoo Finance (analyst forward estimates)`;
+                    } else {
+                        pegTooltip = `PEG: ${formatNumber(item.peg)}`;
+                    }
+                } else {
+                    if (item.peg_reason === 'non_positive_growth') {
+                        pegTooltip = `PEG unavailable: Non-positive EPS growth (${item.eps_cagr != null ? formatPercent(item.eps_cagr) : '≤ 0%'})`;
+                    } else if (item.peg_reason === 'negative_or_missing_pe') {
+                        pegTooltip = `PEG unavailable: Negative or missing P/E (${formatNumber(item.pe)})`;
+                    } else if (item.peg_reason === 'insufficient_history') {
+                        pegTooltip = 'PEG unavailable: Insufficient annual EPS history (needs ≥ 2 years)';
+                    } else if (item.peg_reason === 'growth_near_zero' || item.peg_reason === 'growth_too_small') {
+                        pegTooltip = 'PEG unavailable: EPS growth near zero';
+                    } else {
+                        pegTooltip = 'PEG unavailable: Missing data';
+                    }
+                }
+
                 const eyClass = (item.earnings_yield != null && item.earnings_yield >= 8) ? 'good-metric' : (item.earnings_yield != null && item.earnings_yield < 0 ? 'bad-metric' : '');
 
                 rowHTML += `<tr class="${rankClass}">
@@ -1493,7 +1521,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span class="name-sub">${nameSub}</span>
                     </td>
                     <td>${formatCurrency(item.price)}</td>
-                    <td class="${pegClass}">${formatNumber(item.peg)}</td>
+                    <td class="${pegClass}" title="${escapeHTML(pegTooltip)}">${pegDisplay}</td>
                     <td class="${fcfClass}">${item.p_fcf !== null && item.p_fcf !== undefined ? item.p_fcf.toFixed(2) : '-'}</td>
                     <td class="${peClass}">${formatNumber(item.pe)}</td>
                     <td class="${(item.p_a != null && item.p_a < 1) ? 'good-metric' : (item.p_a != null && item.p_a > 3 ? 'bad-metric' : '')}">${formatNumber(item.p_a)}</td>

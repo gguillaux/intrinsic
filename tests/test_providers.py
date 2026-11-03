@@ -1,6 +1,7 @@
 """
 Tests for Strategy pattern provider infrastructure.
 """
+import pytest
 from app.providers.base import MetricsProvider
 from app.providers.yfinance_provider import YFinanceProvider, resolve_price
 from app.services.data_service import get_providers, register_provider, _init_empty_metrics
@@ -137,4 +138,97 @@ def test_compute_magic_formula_inputs_fallbacks_and_guards():
     bs_bank = pd.DataFrame({"2024": [3000.0]}, index=["Net PPE"])
     res_bank = compute_magic_formula_inputs(info, fin, qf, bs_bank)
     assert res_bank["roc_gb"] is None  # Bank has no working capital
+
+
+def test_extract_annual_eps():
+    import pandas as pd
+    from app.providers.yfinance_provider import extract_annual_eps
+
+    # Financials dataframe with descending column dates (standard yfinance format)
+    df = pd.DataFrame(
+        {
+            pd.Timestamp("2024-12-31"): [2.5],
+            pd.Timestamp("2023-12-31"): [2.0],
+            pd.Timestamp("2022-12-31"): [1.6],
+            pd.Timestamp("2021-12-31"): [1.0],
+        },
+        index=["Diluted EPS"],
+    )
+    # Should be sorted chronologically oldest -> newest: [1.0, 1.6, 2.0, 2.5]
+    eps = extract_annual_eps(df)
+    assert eps == [1.0, 1.6, 2.0, 2.5]
+
+    # Fallback to Net Income / Ordinary Shares Number
+    df_netinc = pd.DataFrame(
+        {
+            pd.Timestamp("2024-12-31"): [200.0, 100.0],
+            pd.Timestamp("2023-12-31"): [100.0, 100.0],
+        },
+        index=["Net Income", "Ordinary Shares Number"],
+    )
+    eps_fallback = extract_annual_eps(df_netinc)
+    assert eps_fallback == [1.0, 2.0]
+
+
+def test_resolve_peg_in_house_and_fallback():
+    import pandas as pd
+    from app.providers.yfinance_provider import resolve_peg
+
+    # 1. Computed in-house (3-year CAGR)
+    # 2021: 1.0 -> 2024: 1.728 (20% CAGR over 3 years)
+    # P/E = 20.0 -> PEG = 20.0 / 20.0 = 1.0
+    fin = pd.DataFrame(
+        {
+            pd.Timestamp("2024-12-31"): [1.728],
+            pd.Timestamp("2023-12-31"): [1.44],
+            pd.Timestamp("2022-12-31"): [1.2],
+            pd.Timestamp("2021-12-31"): [1.0],
+        },
+        index=["Diluted EPS"],
+    )
+    data = {"pe": 20.0, "peg": None, "peg_yahoo": 1.4}
+    info = {"pegRatio": 1.4}
+    resolve_peg(data, fin, info)
+    assert data["peg"] == pytest.approx(1.0)
+    assert data["peg_source"] == "computed"
+    assert data["eps_cagr"] == pytest.approx(20.0, 0.01)
+    assert data["peg_reason"] is None
+
+    # 2. In-house fails due to negative growth, falls back to Yahoo
+    # 2021: 2.0 -> 2024: 1.0 (growth is negative)
+    fin_declining = pd.DataFrame(
+        {
+            pd.Timestamp("2024-12-31"): [1.0],
+            pd.Timestamp("2023-12-31"): [1.3],
+            pd.Timestamp("2022-12-31"): [1.6],
+            pd.Timestamp("2021-12-31"): [2.0],
+        },
+        index=["Diluted EPS"],
+    )
+    data2 = {"pe": 15.0, "peg": None, "peg_yahoo": 1.5}
+    info2 = {"pegRatio": 1.5}
+    resolve_peg(data2, fin_declining, info2)
+    assert data2["peg"] == 1.5
+    assert data2["peg_source"] == "yahoo"
+    assert data2["peg_reason"] is None
+
+    # 3. In-house fails and no Yahoo PEG available
+    data3 = {"pe": 15.0, "peg": None, "peg_yahoo": None}
+    info3 = {}
+    resolve_peg(data3, fin_declining, info3)
+    assert data3["peg"] is None
+    assert data3["peg_source"] is None
+    assert data3["peg_reason"] == "non_positive_growth"
+
+    # 4. Insufficient history and no Yahoo PEG
+    fin_short = pd.DataFrame(
+        {pd.Timestamp("2024-12-31"): [1.0]},
+        index=["Diluted EPS"],
+    )
+    data4 = {"pe": 15.0, "peg": None, "peg_yahoo": None}
+    resolve_peg(data4, fin_short, {})
+    assert data4["peg"] is None
+    assert data4["peg_source"] is None
+    assert data4["peg_reason"] == "insufficient_history"
+
 

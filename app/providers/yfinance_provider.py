@@ -2,12 +2,13 @@
 YFinance data provider strategy implementation.
 """
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 import pandas as pd
 import yfinance as yf
 
 from .base import MetricsProvider
+from ..domain.calculations import compute_eps_cagr, compute_peg
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,14 @@ def populate_fundamentals(data: Dict[str, Any], info: Dict[str, Any]) -> None:
 
     peg = info.get('pegRatio')
     if peg is not None:
-        data['peg'] = round(float(peg), 2)
+        try:
+            yahoo_peg = round(float(peg), 2)
+            data['peg_yahoo'] = yahoo_peg
+            if 0 < yahoo_peg <= 50.0:
+                data['peg'] = yahoo_peg
+                data['peg_source'] = 'yahoo'
+        except (ValueError, TypeError):
+            pass
 
     dy = info.get('dividendYield')
     if dy is not None:
@@ -66,6 +74,91 @@ def populate_fundamentals(data: Dict[str, Any], info: Dict[str, Any]) -> None:
     margin = info.get('profitMargins')
     if margin is not None:
         data['net_margin'] = round(float(margin) * 100, 2)
+
+
+def extract_annual_eps(financials: Any) -> List[float]:
+    """Extracts chronological annual EPS series (oldest -> newest) from financials DataFrame."""
+    if financials is None or not hasattr(financials, "index") or not hasattr(financials, "columns") or len(financials.columns) == 0:
+        return []
+
+    # 1. Try standard Diluted EPS / Basic EPS line items
+    for key in ("Diluted EPS", "Basic EPS"):
+        if key in financials.index:
+            try:
+                row = financials.loc[key].dropna()
+                if not row.empty and len(row) >= 2:
+                    row_sorted = row.sort_index()
+                    return [float(v) for v in row_sorted.values]
+            except Exception:
+                pass
+
+    # 2. Fallback: Net income / shares outstanding
+    net_income_keys = ("Net Income Common Stockholders", "Diluted NI Availto Com Stock", "Net Income")
+    shares_keys = ("Diluted Average Shares", "Basic Average Shares", "Ordinary Shares Number")
+
+    ni_key = next((k for k in net_income_keys if k in financials.index), None)
+    sh_key = next((k for k in shares_keys if k in financials.index), None)
+    if ni_key and sh_key:
+        try:
+            ni_row = financials.loc[ni_key].dropna()
+            sh_row = financials.loc[sh_key].dropna()
+            common_cols = sorted(set(ni_row.index).intersection(set(sh_row.index)))
+            eps_vals = []
+            for col in common_cols:
+                sh_val = float(sh_row[col])
+                if sh_val > 0:
+                    eps_vals.append(float(ni_row[col]) / sh_val)
+            if len(eps_vals) >= 2:
+                return eps_vals
+        except Exception:
+            pass
+
+    return []
+
+
+def resolve_peg(data: Dict[str, Any], financials: Any, info: Dict[str, Any]) -> None:
+    """
+    Resolves PEG ratio by computing it in-house from annual EPS CAGR,
+    falling back to Yahoo's analyst-estimate pegRatio if in-house calculation is not possible.
+    """
+    pe = data.get("pe")
+    yahoo_peg = data.get("peg_yahoo")
+    if yahoo_peg is None:
+        raw_peg = info.get("pegRatio")
+        if raw_peg is not None:
+            try:
+                yahoo_peg = round(float(raw_peg), 2)
+                data["peg_yahoo"] = yahoo_peg
+            except (ValueError, TypeError):
+                pass
+
+    eps_series = extract_annual_eps(financials)
+    # Prefer 3-year CAGR (needs >= 4 points), fallback to 2-year CAGR (needs >= 3 points)
+    eps_cagr = compute_eps_cagr(eps_series, min_years=3)
+    if eps_cagr is None:
+        eps_cagr = compute_eps_cagr(eps_series, min_years=2)
+
+    if eps_cagr is not None:
+        data["eps_cagr"] = eps_cagr
+
+    computed_peg, reason = compute_peg(pe, eps_cagr)
+    if computed_peg is not None:
+        data["peg"] = computed_peg
+        data["peg_source"] = "computed"
+        data["peg_reason"] = None
+        return
+
+    # Fallback to Yahoo if in-house PEG could not be computed
+    if yahoo_peg is not None and yahoo_peg > 0 and yahoo_peg <= 50.0:
+        data["peg"] = yahoo_peg
+        data["peg_source"] = "yahoo"
+        data["peg_reason"] = None
+        return
+
+    # Neither is available
+    data["peg"] = None
+    data["peg_source"] = None
+    data["peg_reason"] = reason or "insufficient_history"
 
 
 def compute_ttm_fcf(ticker: str, data: Dict[str, Any], yf_ticker: yf.Ticker) -> None:
@@ -252,12 +345,19 @@ class YFinanceProvider(MetricsProvider):
             # P/FCF
             compute_ttm_fcf(ticker, data, yf_ticker)
 
+            # Annual financials: fetched once and shared between PEG resolution and Magic Formula
+            fin = None
+            try:
+                fin = getattr(yf_ticker, "financials", None)
+            except Exception as e:
+                logger.warning("Failed to fetch annual financials for %s: %s", ticker, e)
+
+            # Resolve in-house / fallback PEG ratio
+            resolve_peg(data, fin, info)
+
             # Magic Formula inputs (EBIT/EV and Greenblatt ROC)
             try:
                 qf = getattr(yf_ticker, "quarterly_financials", None)
-                fin = None
-                if not _has_valid_quarterly_ebit(qf):
-                    fin = getattr(yf_ticker, "financials", None)
                 mf_inputs = compute_magic_formula_inputs(info, fin, qf, bs)
                 if mf_inputs.get("ebit_ev") is not None:
                     data["ebit_ev"] = mf_inputs["ebit_ev"]

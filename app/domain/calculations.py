@@ -6,7 +6,60 @@ with no side effects, no API calls, no database access. This makes them
 trivially testable and completely framework-independent.
 """
 import math
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
+
+
+# --- PEG Ratio & EPS Growth ---
+
+def compute_eps_cagr(eps_series: List[float], min_years: int = 2) -> Optional[float]:
+    """
+    Computes compound annual growth rate (CAGR) of EPS across annual periods.
+
+    Args:
+        eps_series: List of annual diluted EPS values, sorted chronologically (oldest to newest).
+        min_years: Minimum span of years required (default 2, meaning at least 3 annual points).
+
+    Returns:
+        Annualized growth rate in percentage (e.g. 15.5 for 15.5%), or None if
+        growth cannot be computed (insufficient points, non-positive start/end).
+    """
+    if not eps_series or len(eps_series) < (min_years + 1):
+        return None
+
+    # CAGR is only meaningful over positive earnings
+    if any(v <= 0 for v in eps_series):
+        return None
+
+    first = eps_series[0]
+    last = eps_series[-1]
+
+    years = len(eps_series) - 1
+    cagr = ((last / first) ** (1.0 / years) - 1.0) * 100.0
+    return round(cagr, 2)
+
+
+def compute_peg(pe: Optional[float], growth_pct: Optional[float]) -> Tuple[Optional[float], Optional[str]]:
+    """
+    Computes Peter Lynch PEG ratio = (P/E) / EPS Growth Rate (%).
+
+    Args:
+        pe: Trailing Price-to-Earnings ratio.
+        growth_pct: Annual EPS growth rate in percent (e.g. 15.0 for 15%).
+
+    Returns:
+        Tuple of (peg_ratio, reason_if_none).
+    """
+    if pe is None or pe <= 0:
+        return None, "negative_or_missing_pe"
+    if growth_pct is None:
+        return None, "insufficient_history"
+    if growth_pct <= 0:
+        return None, "non_positive_growth"
+    if growth_pct < 0.5:
+        return None, "growth_near_zero"
+
+    peg = min(round(pe / growth_pct, 2), 50.0)
+    return peg, None
 
 
 # --- Ceiling Price (Preço Teto) ---
@@ -100,7 +153,7 @@ def compute_sharpe_ratio(
 
 # Default ranking weights for stocks (all equal)
 STOCK_RANKING_INDICATORS = [
-    {"key": "peg",            "filter": lambda v: v is not None and v > 0 and v <= 1, "asc": True,  "weight": 1.0},
+    {"key": "peg",            "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0, "neutral_if_missing": True},
     {"key": "p_fcf",          "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0},
     {"key": "pe",             "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0},
     {"key": "eps",            "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
@@ -168,10 +221,17 @@ def calculate_ranking(data: List[Dict[str, Any]], asset_type: str) -> List[Dict[
         for position, item in enumerate(valid_items):
             item['rank_score'] += (position + 1) * indicator['weight']
 
-        # Penalize invalid items
-        penalty = (len(valid_items) + 1) * indicator['weight']
-        for item in invalid_items:
-            item['rank_score'] += penalty
+        # Handle invalid / missing items
+        if indicator.get('neutral_if_missing', False):
+            # Impute neutral midpoint rank ((len(valid_items) + 1) / 2.0)
+            # so unobserved assets neither get an unfair top rank (0 pts) nor harsh penalty
+            neutral_score = ((len(valid_items) + 1) / 2.0) * indicator['weight']
+            for item in invalid_items:
+                item['rank_score'] += neutral_score
+        else:
+            penalty = (len(valid_items) + 1) * indicator['weight']
+            for item in invalid_items:
+                item['rank_score'] += penalty
 
     # Assign final ranks
     sorted_by_score = sorted(data, key=lambda x: x['rank_score'])

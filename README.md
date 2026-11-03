@@ -117,6 +117,7 @@ sequenceDiagram
 ### 1. BR Stocks (Ações Brasileiras)
 
 The Brazilian stocks tab uses Yahoo Finance fundamentals. It calculates Free Cash Flow (FCF) dynamically from TTM financial statements and applies a strict ranking algorithm (prioritizing low PEG, low P/FCF, and high ROE).
+* **In-House PEG Ratio**: Evaluates valuation relative to earnings growth (`P/E ÷ EPS CAGR`). Computed directly from 3-year (or 2-year) historical annual EPS series extracted from audited financial statements (`Diluted EPS`, `Basic EPS`, or `Net Income / Average Shares`). If in-house calculation is unavailable, falls back to Yahoo Finance's analyst consensus PEG (annotated with a `ʸ` marker). Stocks missing PEG receive a neutral pack midpoint score instead of a punitive penalty.
 * **Earnings Yield (E/P)**: Evaluates earnings generation relative to market price (`EPS / Price × 100`).
 * **Joel Greenblatt's Magic Formula**: Computes relative cross-sectional ranking combining `rank(EBIT / EV)` and `rank(EBIT / (NWC + Net PPE))`. Includes a normalized 0–100 percentile composite score (`(Pct_EY + Pct_ROC) / 2`) displayed with visual badges and sub-ranks (`EY #A · ROC #B`). Financial institutions and banks lacking traditional working capital are gracefully excluded (`–`).
 

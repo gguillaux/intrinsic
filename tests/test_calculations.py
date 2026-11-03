@@ -7,6 +7,8 @@ from app.domain.calculations import (
     calculate_ranking,
     enrich_fii_metrics,
     apply_magic_formula,
+    compute_eps_cagr,
+    compute_peg,
     FII_MIN_DAILY_LIQUIDITY,
 )
 
@@ -258,4 +260,115 @@ class TestApplyMagicFormula:
         assert by_ticker["T2"]["magic_rank"] == 2
         assert by_ticker["T1"]["magic_pct_score"] == 50.0
         assert by_ticker["T2"]["magic_pct_score"] == 50.0
+
+
+class TestComputeEpsCagr:
+    def test_normal_3_year_cagr(self):
+        # 3-year growth from 1.0 to 1.728 (20% annualized: 1.0 * 1.2^3 = 1.728)
+        # 4 points: [year0, year1, year2, year3]
+        eps_series = [1.0, 1.2, 1.44, 1.728]
+        cagr = compute_eps_cagr(eps_series, min_years=2)
+        assert cagr is not None
+        assert pytest.approx(cagr, 0.01) == 20.0
+
+    def test_2_year_cagr(self):
+        # 3 points: [year0, year1, year2] -> 2 years elapsed
+        # 1.0 to 1.21 (10% annualized)
+        eps_series = [1.0, 1.1, 1.21]
+        cagr = compute_eps_cagr(eps_series, min_years=2)
+        assert cagr is not None
+        assert pytest.approx(cagr, 0.01) == 10.0
+
+    def test_insufficient_points_returns_none(self):
+        assert compute_eps_cagr([1.0], min_years=2) is None
+        assert compute_eps_cagr([], min_years=2) is None
+
+    def test_negative_or_zero_endpoints_return_none(self):
+        # Negative start
+        assert compute_eps_cagr([-1.0, 0.5, 1.0, 1.5], min_years=2) is None
+        # Zero start
+        assert compute_eps_cagr([0.0, 0.5, 1.0, 1.5], min_years=2) is None
+        # Negative end
+        assert compute_eps_cagr([1.0, 1.5, 2.0, -0.5], min_years=2) is None
+
+    def test_sign_change_returns_none(self):
+        # Dip into negative during the window
+        assert compute_eps_cagr([1.0, -0.2, 1.5, 2.0], min_years=2) is None
+
+    def test_negative_cagr(self):
+        # eps drops from 2.0 to 1.0 over 2 years (3 points)
+        # cagr = (1.0 / 2.0)^(1/2) - 1 = sqrt(0.5) - 1 = -29.29%
+        eps_series = [2.0, 1.5, 1.0]
+        cagr = compute_eps_cagr(eps_series, min_years=2)
+        assert cagr is not None
+        assert cagr < 0
+        assert pytest.approx(cagr, 0.01) == -29.29
+
+
+class TestComputePeg:
+    def test_normal_peg(self):
+        peg, reason = compute_peg(pe=15.0, growth_pct=15.0)
+        assert peg == pytest.approx(1.0)
+        assert reason is None
+
+    def test_negative_or_missing_pe(self):
+        peg, reason = compute_peg(pe=-10.0, growth_pct=15.0)
+        assert peg is None
+        assert reason == 'negative_or_missing_pe'
+
+        peg, reason = compute_peg(pe=0.0, growth_pct=15.0)
+        assert peg is None
+        assert reason == 'negative_or_missing_pe'
+
+        peg, reason = compute_peg(pe=None, growth_pct=15.0)
+        assert peg is None
+        assert reason == 'negative_or_missing_pe'
+
+    def test_non_positive_growth(self):
+        peg, reason = compute_peg(pe=15.0, growth_pct=-5.0)
+        assert peg is None
+        assert reason == 'non_positive_growth'
+
+        peg, reason = compute_peg(pe=15.0, growth_pct=0.0)
+        assert peg is None
+        assert reason == 'non_positive_growth'
+
+    def test_growth_near_zero(self):
+        peg, reason = compute_peg(pe=15.0, growth_pct=0.3)
+        assert peg is None
+        assert reason == 'growth_near_zero'
+
+    def test_cap_at_50(self):
+        # pe=60, growth=1% -> raw 60 -> capped at 50.0
+        peg, reason = compute_peg(pe=60.0, growth_pct=1.0)
+        assert peg == 50.0
+        assert reason is None
+
+
+class TestRankingNeutralPeg:
+    def test_neutral_peg_does_not_penalize_with_n_plus_one(self):
+        # 3 stocks:
+        # S1 has peg=0.5 (rank 1)
+        # S2 has peg=1.5 (rank 2)
+        # S3 has peg=None (neutral: gets midpoint (2+1)/2 = 1.5)
+        # Leaving other indicators None isolates the test: all 3 get identical penalties for other indicators.
+        stocks = [
+            {"ticker": "S1", "peg": 0.5},
+            {"ticker": "S2", "peg": 1.5},
+            {"ticker": "S3", "peg": None},
+        ]
+        result = calculate_ranking(stocks, 'stock')
+        by_ticker = {item['ticker']: item for item in result}
+
+        # For the 8 other indicators (all missing), each stock gets penalty (0 + 1) * 1.0 = 1.0 -> 8.0 pts.
+        # For PEG:
+        # S1: position 1 * 1.0 = 1.0 -> total 9.0
+        # S3: midpoint (2 + 1) / 2 * 1.0 = 1.5 -> total 9.5
+        # S2: position 2 * 1.0 = 2.0 -> total 10.0
+        assert by_ticker['S1']['rank_score'] < by_ticker['S3']['rank_score']
+        assert by_ticker['S3']['rank_score'] < by_ticker['S2']['rank_score']
+        assert by_ticker['S1']['final_rank'] == 1
+        assert by_ticker['S3']['final_rank'] == 2
+        assert by_ticker['S2']['final_rank'] == 3
+
 

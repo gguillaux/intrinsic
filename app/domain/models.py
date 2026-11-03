@@ -21,6 +21,10 @@ class StockMetrics:
     roe: Optional[float] = None
     net_margin: Optional[float] = None
     peg: Optional[float] = None
+    eps_cagr: Optional[float] = None        # Annual EPS compound growth rate (3y/2y), %
+    peg_source: Optional[str] = None        # 'computed' or 'yahoo'
+    peg_reason: Optional[str] = None        # Reason if PEG is None (e.g. 'non_positive_growth', 'insufficient_history')
+    peg_yahoo: Optional[float] = None       # Raw Yahoo pegRatio (kept for fallback/comparison)
     dividend_yield: Optional[float] = None
     p_vpa: Optional[float] = None
     min_52w: Optional[float] = None

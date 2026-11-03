@@ -7,6 +7,8 @@ from .calculations import (
     compute_ceiling_price,
     compute_sharpe_ratio,
     compute_total_return_12m,
+    compute_eps_cagr,
+    compute_peg,
 )
 
 __all__ = [
@@ -17,4 +19,6 @@ __all__ = [
     "compute_ceiling_price",
     "compute_sharpe_ratio",
     "compute_total_return_12m",
+    "compute_eps_cagr",
+    "compute_peg",
 ]
