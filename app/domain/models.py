@@ -8,6 +8,8 @@ from typing import Optional, Dict, Any
 class StockMetrics:
     ticker: str
     name: str = ""
+    sector: Optional[str] = None
+    industry: Optional[str] = None
     price: Optional[float] = None
     market_cap: Optional[float] = None
     p_s: Optional[float] = None
@@ -52,6 +54,9 @@ class StockMetrics:
     magic_pct_ey: Optional[float] = None     # Percentile rank on EBIT/EV (0-100, 100 = best)
     magic_pct_roc: Optional[float] = None    # Percentile rank on ROC (0-100, 100 = best)
     magic_pct_score: Optional[float] = None  # Normalized composite average (magic_pct_ey + magic_pct_roc) / 2
+    magic_variant: Optional[str] = None    # 'classic' or 'financial'
+    fx_rate: Optional[float] = None          # Exchange rate used for cross-currency normalization
+    fx_pair: Optional[str] = None          # e.g. 'USD→BRL'
     # Computed / ranking fields
     total_return_12m: Optional[float] = None
     rank_score: Optional[float] = None

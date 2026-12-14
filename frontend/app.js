@@ -80,10 +80,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tabId === 'br-fiis') {
             const ntnb = parseFloat(localStorage.getItem('cfg_ntnb')) || 6.00;
             const spread = parseFloat(localStorage.getItem('cfg_spread')) || 4.00;
-            const selic = parseFloat(localStorage.getItem('cfg_selic')) || 10.50;
+            const rawSelic = localStorage.getItem('cfg_selic');
+            const selicOverride = rawSelic ? parseFloat(rawSelic) : NaN;
             const devConf = localStorage.getItem('cfg_fiis');
             let url = devConf ? `/fiis/br?tickers=${devConf}` : `/fiis/br`;
-            url += (url.includes('?') ? '&' : '?') + `ntnb=${ntnb}&spread=${spread}&selic=${selic}`;
+            url += (url.includes('?') ? '&' : '?') + `ntnb=${ntnb}&spread=${spread}`;
+            if (!isNaN(selicOverride)) {
+                url += `&selic=${selicOverride}`;
+            }
             return url;
         }
         if (tabId === 'us-reits') {
@@ -202,6 +206,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 cSpread.value = localStorage.getItem('cfg_spread') || '';
                 cIpca.value = localStorage.getItem('cfg_ipca') || '';
                 cSelic.value = localStorage.getItem('cfg_selic') || '';
+                fetch(`${API_BASE}/macro`)
+                    .then(r => r.ok ? r.json() : null)
+                    .then(macro => {
+                        if (!macro) return;
+                        if (macro.selic != null) {
+                            const tag = macro.is_fallback ? 'default' : 'BCB live';
+                            cSelic.placeholder = `${macro.selic}% (${tag})`;
+                        }
+                        if (macro.ipca_12m != null) {
+                            cIpca.placeholder = `${macro.ipca_12m}% (BCB live)`;
+                        }
+                    })
+                    .catch(() => {});
                 settingsModal.style.display = 'flex';
             });
 
@@ -287,12 +304,12 @@ document.addEventListener('DOMContentLoaded', () => {
         let headers = [];
 
         if (type === 'stock') {
-            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "PEG Source", "EPS CAGR (%)", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Magic Rank", "Magic Score (0-100)", "EY (%ile)", "ROC (%ile)", "EBIT/EV (%)", "ROC (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Score"];
+            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "PEG Source", "EPS CAGR (%)", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Magic Rank", "Magic Variant"];
         } else if (type === 'reit') {
             if (currentTab === 'br-fiis') {
-                headers = ["Rank", "Ticker", "Name", "Segmento", "Price", "Ceiling Price", "Dividend Yield (%)", "FFO Yield (%)", "P/VP", "Div. CAGR (3y) (%)", "Min 52W", "Max 52W", "Val. (12M) (%)", "VP/Cota", "Liquidez (R$)", "Vacância (%)", "Sharpe Ratio", "Score"];
+                headers = ["Rank", "Ticker", "Name", "Segmento", "Price", "Ceiling Price", "Dividend Yield (%)", "FFO Yield (%)", "P/VP", "Div. CAGR (3y) (%)", "Min 52W", "Max 52W", "Val. (12M) (%)", "VP/Cota", "Liquidez (R$)", "Vacância (%)", "Sharpe Ratio"];
             } else {
-                headers = ["Ticker", "Name", "Price", "Dividend Yield (%)", "P/VPA", "P/A"];
+                headers = ["Rank", "Ticker", "Name", "Price", "Dividend Yield (%)", "P/VPA", "P/A"];
             }
         } else {
             return;
@@ -326,22 +343,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.push(escapeCSV(item.p_a));
                 row.push(escapeCSV(item.eps));
                 row.push(escapeCSV(item.earnings_yield));
-                row.push(escapeCSV(item.magic_rank));
-                row.push(escapeCSV(item.magic_pct_score));
-                row.push(escapeCSV(item.magic_pct_ey));
-                row.push(escapeCSV(item.magic_pct_roc));
-                row.push(escapeCSV(item.ebit_ev));
-                row.push(escapeCSV(item.roc_gb));
                 row.push(escapeCSV(item.debt_ebit));
                 row.push(escapeCSV(item.roic));
                 row.push(escapeCSV(item.roe));
                 row.push(escapeCSV(item.net_margin));
                 row.push(escapeCSV(item.dividend_yield));
-                row.push(escapeCSV(item.rank_score));
+                row.push(escapeCSV(item.magic_rank));
+                row.push(escapeCSV(item.magic_variant));
             } else if (type === 'reit') {
-                if (currentTab === 'br-fiis') {
-                    row.push(escapeCSV(item.final_rank));
-                }
+                row.push(escapeCSV(item.final_rank));
                 row.push(escapeCSV(item.ticker));
                 row.push(escapeCSV(nameSub));
                 if (currentTab === 'br-fiis') {
@@ -359,7 +369,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     row.push(escapeCSV(item.liquidez));
                     row.push(escapeCSV(item.vacancia));
                     row.push(escapeCSV(item.sharpe_ratio));
-                    row.push(escapeCSV(item.rank_score));
                 } else {
                     row.push(escapeCSV(item.price));
                     row.push(escapeCSV(item.dividend_yield));
@@ -902,7 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <span class="valuation-metric-value ${psValClass}">${psDisplay}</span>
                             </div>
                             <div class="valuation-metric-row">
-                                <span class="valuation-metric-label">P/FCF</span>
+                                <span class="valuation-metric-label">P/FCF${item.fx_pair ? ` <span style="color:var(--accent); font-size:0.75rem;" title="Convertido via câmbio: ${escapeHTML(item.fx_pair)} (taxa: ${item.fx_rate})">($)</span>` : ''}</span>
                                 <span class="valuation-metric-value ${item.p_fcf != null ? (item.p_fcf > 0 && item.p_fcf <= 15 ? 'deep-value' : (item.p_fcf > 30 || item.p_fcf < 0 ? 'overvalued' : '')) : ''}">${item.p_fcf != null ? item.p_fcf.toFixed(2) + 'x' : '-'}</span>
                             </div>
                             <div class="valuation-metric-row">
@@ -914,8 +923,8 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <span class="valuation-metric-value ${item.earnings_yield != null ? (item.earnings_yield >= 8 ? 'deep-value' : (item.earnings_yield < 0 ? 'overvalued' : '')) : ''}">${item.earnings_yield != null ? item.earnings_yield.toFixed(2) + '%' : '-'}</span>
                             </div>
                             <div class="valuation-metric-row">
-                                <span class="valuation-metric-label">Magic Rank</span>
-                                <span class="valuation-metric-value">${item.magic_rank != null ? '#' + item.magic_rank + (item.magic_pct_score != null ? ` (${Math.round(item.magic_pct_score)})` : '') : '-'}</span>
+                                <span class="valuation-metric-label">Magic Rank${item.magic_variant === 'financial' ? ' <span style="color:var(--accent); font-size:0.75rem;" title="Variante financeira: E/P + ROE">(Fin)</span>' : ''}</span>
+                                <span class="valuation-metric-value ${item.magic_variant === 'financial' ? 'magic-financial' : ''}">${item.magic_rank != null ? '#' + item.magic_rank : '-'}</span>
                             </div>
                             <div class="valuation-metric-row">
                                 <span class="valuation-metric-label">Price</span>
@@ -1237,13 +1246,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 <th data-sort="p_a">P/A${getIcon('p_a')}</th>
                 <th data-sort="eps">EPS${getIcon('eps')}</th>
                 <th data-sort="earnings_yield" title="Earnings Yield (EPS / Price)">E/P (%)${getIcon('earnings_yield')}</th>
-                <th data-sort="magic_rank" title="Joel Greenblatt's Magic Formula: rank(EBIT/EV) + rank(ROC)">Magic${getIcon('magic_rank')}</th>
                 <th data-sort="debt_ebit">Debt/EBIT${getIcon('debt_ebit')}</th>
                 <th data-sort="roic">ROIC${getIcon('roic')}</th>
                 <th data-sort="roe">ROE${getIcon('roe')}</th>
                 <th data-sort="net_margin">Net Mrg${getIcon('net_margin')}</th>
                 <th data-sort="dividend_yield">Div. Yield${getIcon('dividend_yield')}</th>
-                <th data-sort="rank_score">Score${getIcon('rank_score')}</th>
+                <th data-sort="magic_rank" title="Joel Greenblatt's Magic Formula. Laranja = variante financeira (E/P + ROE)">Magic${getIcon('magic_rank')}</th>
                 <th>Links</th>
             `;
 
@@ -1257,13 +1265,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 <th>${getFilterInput('p_a')}</th>
                 <th>${getFilterInput('eps')}</th>
                 <th>${getFilterInput('earnings_yield')}</th>
-                <th>${getFilterInput('magic_rank')}</th>
                 <th>${getFilterInput('debt_ebit')}</th>
                 <th>${getFilterInput('roic')}</th>
                 <th>${getFilterInput('roe')}</th>
                 <th>${getFilterInput('net_margin')}</th>
                 <th>${getFilterInput('dividend_yield')}</th>
-                <th>${getFilterInput('rank_score')}</th>
+                <th>${getFilterInput('magic_rank')}</th>
                 <th></th>
             `;
         } else if (type === 'reit') {
@@ -1284,7 +1291,6 @@ document.addEventListener('DOMContentLoaded', () => {
                     <th data-sort="liquidez">Liquidez${getIcon('liquidez')}</th>
                     <th data-sort="vacancia">Vacância${getIcon('vacancia')}</th>
                     <th data-sort="sharpe_ratio">Sharpe Ratio${getIcon('sharpe_ratio')}</th>
-                    <th data-sort="rank_score">Score${getIcon('rank_score')}</th>
                     <th>Links</th>
                 `;
 
@@ -1304,11 +1310,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     <th>${getFilterInput('liquidez')}</th>
                     <th>${getFilterInput('vacancia')}</th>
                     <th>${getFilterInput('sharpe_ratio')}</th>
-                    <th>${getFilterInput('rank_score')}</th>
                     <th></th>
                 `;
             } else {
                 tableHeaderRow.innerHTML = `
+                    <th data-sort="final_rank">Rank${getIcon('final_rank')}</th>
                     <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
                     <th data-sort="price">Price${getIcon('price')}</th>
                     <th data-sort="dividend_yield">Div. Yield${getIcon('dividend_yield')}</th>
@@ -1318,6 +1324,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 `;
 
                 tableFilterRow.innerHTML = `
+                    <th>${getFilterInput('final_rank')}</th>
                     <th>${getFilterInput('ticker')}</th>
                     <th>${getFilterInput('price')}</th>
                     <th>${getFilterInput('dividend_yield')}</th>
@@ -1346,8 +1353,101 @@ document.addEventListener('DOMContentLoaded', () => {
             tableHeaderRow.innerHTML = '';
             tableFilterRow.innerHTML = '';
         }
+        applyColumnOrder();
         attachSortListeners();
         attachFilterListeners();
+        attachColumnDragListeners();
+    }
+
+    // --- Column drag & reorder (persisted per tab in localStorage) ---
+    let originalColKeys = [];
+
+    const colOrderStorageKey = () => `col_order_${currentTab}`;
+
+    function getSavedColOrder() {
+        try { return JSON.parse(localStorage.getItem(colOrderStorageKey())) || null; }
+        catch { return null; }
+    }
+
+    function getColumnPermutation() {
+        const saved = getSavedColOrder();
+        if (!saved || originalColKeys.length === 0) return null;
+        const ordered = saved.filter(k => originalColKeys.includes(k));
+        originalColKeys.forEach(k => { if (!ordered.includes(k)) ordered.push(k); });
+        return ordered.map(k => originalColKeys.indexOf(k));
+    }
+
+    function permuteRow(row, perm) {
+        const cells = Array.from(row.children);
+        // Skip colspan rows (loading / no data / error messages)
+        if (cells.length !== perm.length) return;
+        row.append(...perm.map(i => cells[i]));
+    }
+
+    // Called right after headers are rebuilt in their original (hard-coded) order.
+    function applyColumnOrder() {
+        const ths = Array.from(tableHeaderRow.children);
+        originalColKeys = ths.map((th, i) => th.dataset.sort || th.textContent.trim() || `col_${i}`);
+        ths.forEach((th, i) => { th.dataset.colKey = originalColKeys[i]; });
+        const perm = getColumnPermutation();
+        if (!perm) return;
+        permuteRow(tableHeaderRow, perm);
+        permuteRow(tableFilterRow, perm);
+    }
+
+    // Called right after body rows are rebuilt in their original order.
+    function applyColumnOrderToBody() {
+        const perm = getColumnPermutation();
+        if (!perm) return;
+        tableBody.querySelectorAll('tr').forEach(tr => permuteRow(tr, perm));
+    }
+
+    function attachColumnDragListeners() {
+        let draggedKey = null;
+        const ths = Array.from(tableHeaderRow.children);
+        ths.forEach(th => {
+            th.draggable = true;
+            th.title = th.title ? `${th.title} — drag to reorder` : 'Drag to reorder';
+            th.addEventListener('dragstart', (e) => {
+                draggedKey = th.dataset.colKey;
+                th.classList.add('col-dragging');
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', draggedKey);
+            });
+            th.addEventListener('dragend', () => {
+                th.classList.remove('col-dragging');
+                ths.forEach(h => h.classList.remove('col-drop-before', 'col-drop-after'));
+            });
+            th.addEventListener('dragover', (e) => {
+                if (!draggedKey || th.dataset.colKey === draggedKey) return;
+                e.preventDefault();
+                const rect = th.getBoundingClientRect();
+                const after = e.clientX > rect.left + rect.width / 2;
+                th.classList.toggle('col-drop-after', after);
+                th.classList.toggle('col-drop-before', !after);
+            });
+            th.addEventListener('dragleave', () => th.classList.remove('col-drop-before', 'col-drop-after'));
+            th.addEventListener('drop', (e) => {
+                e.preventDefault();
+                const targetKey = th.dataset.colKey;
+                const after = th.classList.contains('col-drop-after');
+                if (!draggedKey || targetKey === draggedKey) return;
+                const order = Array.from(tableHeaderRow.children).map(h => h.dataset.colKey).filter(k => k !== draggedKey);
+                order.splice(order.indexOf(targetKey) + (after ? 1 : 0), 0, draggedKey);
+                localStorage.setItem(colOrderStorageKey(), JSON.stringify(order));
+                draggedKey = null;
+                const type = TAB_CONFIG[currentTab].type;
+                renderTableHeaders(type);
+                renderTableBody(getFilteredData(), type);
+            });
+            // Double-click a header to restore the default column order for this tab
+            th.addEventListener('dblclick', () => {
+                localStorage.removeItem(colOrderStorageKey());
+                const type = TAB_CONFIG[currentTab].type;
+                renderTableHeaders(type);
+                renderTableBody(getFilteredData(), type);
+            });
+        });
     }
 
     function attachSortListeners() {
@@ -1456,35 +1556,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 else if (item.final_rank === 4) { rankIcon = '🎖️'; rankClass = 'rank-4'; }
                 else if (item.final_rank === 5) { rankIcon = '🌟'; rankClass = 'rank-5'; }
 
-                let magicBadge = '';
-                if (item.magic_rank === 1) magicBadge = ' 🏆';
-                else if (item.magic_rank === 2) magicBadge = ' 🏅';
-                else if (item.magic_rank === 3) magicBadge = ' 🥉';
-                let magicDisplay = '-';
-                if (item.magic_rank != null) {
-                    let scoreBadge = '';
-                    if (item.magic_pct_score != null) {
-                        const scoreClass = item.magic_pct_score >= 75 ? 'magic-score-high' : (item.magic_pct_score >= 50 ? 'magic-score-mid' : 'magic-score-low');
-                        scoreBadge = `<span class="magic-score-badge ${scoreClass}" title="Normalized Score (0-100)">${Math.round(item.magic_pct_score)}</span>`;
-                    }
-                    const eySub = item.magic_pct_ey != null ? `${Math.round(item.magic_pct_ey)}%ile (#${item.magic_rank_ey})` : `#${item.magic_rank_ey}`;
-                    const rocSub = item.magic_pct_roc != null ? `${Math.round(item.magic_pct_roc)}%ile (#${item.magic_rank_roc})` : `#${item.magic_rank_roc}`;
-                    const subText = `<span class="magic-sub">EY ${eySub} · ROC ${rocSub}</span>`;
-                    magicDisplay = `<div class="magic-cell">#${item.magic_rank}${magicBadge}${scoreBadge}${subText}</div>`;
-                }
-
-                let magicTooltip = '';
-                if (item.magic_rank != null) {
-                    const scoreText = item.magic_pct_score != null ? `Score: ${item.magic_pct_score}/100` : `Magic Score: ${item.magic_score}`;
-                    const pctEyText = item.magic_pct_ey != null ? ` (${item.magic_pct_ey}%ile)` : '';
-                    const pctRocText = item.magic_pct_roc != null ? ` (${item.magic_pct_roc}%ile)` : '';
-                    magicTooltip = `${scoreText}\nEY #${item.magic_rank_ey}${pctEyText} (EBIT/EV: ${formatPercent(item.ebit_ev)})\nROC #${item.magic_rank_roc}${pctRocText} (ROC: ${formatPercent(item.roc_gb)})`;
-                    if (currentTab === 'us-reits') {
-                        magicTooltip += '\n⚠️ Note: Large real estate assets may distort Greenblatt ROC for REITs.';
-                    }
-                } else if (item.ebit_ev == null && item.roc_gb == null) {
-                    magicTooltip = 'N/A: Financials, holding companies, or missing capital/EBIT';
-                }
+                const isFinMagic = item.magic_variant === 'financial';
+                const magicClass = isFinMagic ? 'magic-financial' : '';
+                const magicDisplay = item.magic_rank != null ? `#${item.magic_rank}` : '-';
+                const magicTooltip = item.magic_rank != null 
+                    ? (isFinMagic 
+                        ? `Magic Rank: #${item.magic_rank} (Variante financeira: E/P + ROE)`
+                        : `Magic Rank: #${item.magic_rank}`)
+                    : '';
 
                 let pegDisplay = '-';
                 let pegTooltip = '';
@@ -1512,6 +1591,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
 
+                let fcfDisplay = item.p_fcf !== null && item.p_fcf !== undefined ? item.p_fcf.toFixed(2) : '-';
+                let fcfTitle = '';
+                if (item.fx_pair) {
+                    const fxTag = `<span style="font-size:0.75rem; vertical-align:super; opacity:0.85; margin-left:2px; font-weight:bold; color:var(--accent);" title="Convertido via câmbio: ${escapeHTML(item.fx_pair)} (taxa: ${item.fx_rate})">$</span>`;
+                    fcfDisplay = `${fcfDisplay}${fxTag}`;
+                    fcfTitle = `P/FCF normalizado via câmbio: ${item.fx_pair} (taxa: ${item.fx_rate})`;
+                }
+
                 const eyClass = (item.earnings_yield != null && item.earnings_yield >= 8) ? 'good-metric' : (item.earnings_yield != null && item.earnings_yield < 0 ? 'bad-metric' : '');
 
                 rowHTML += `<tr class="${rankClass}">
@@ -1522,35 +1609,30 @@ document.addEventListener('DOMContentLoaded', () => {
                     </td>
                     <td>${formatCurrency(item.price)}</td>
                     <td class="${pegClass}" title="${escapeHTML(pegTooltip)}">${pegDisplay}</td>
-                    <td class="${fcfClass}">${item.p_fcf !== null && item.p_fcf !== undefined ? item.p_fcf.toFixed(2) : '-'}</td>
+                    <td class="${fcfClass}" ${fcfTitle ? `title="${escapeHTML(fcfTitle)}"` : ''}>${fcfDisplay}</td>
                     <td class="${peClass}">${formatNumber(item.pe)}</td>
                     <td class="${(item.p_a != null && item.p_a < 1) ? 'good-metric' : (item.p_a != null && item.p_a > 3 ? 'bad-metric' : '')}">${formatNumber(item.p_a)}</td>
                     <td class="${(item.eps != null && item.eps > 0) ? 'good-metric' : (item.eps != null && item.eps < 0 ? 'bad-metric' : '')}">${formatNumber(item.eps)}</td>
                     <td class="${eyClass}" title="Earnings Yield: EPS / Price">${formatPercent(item.earnings_yield)}</td>
-                    <td title="${escapeHTML(magicTooltip)}">${magicDisplay}</td>
                     <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
                     <td class="${roicClass}">${formatPercent(item.roic)}</td>
                     <td class="${roeClass}">${formatPercent(item.roe)}</td>
                     <td class="${marginClass}">${formatPercent(item.net_margin)}</td>
                     <td class="${dyClass}">${formatPercent(item.dividend_yield)}</td>
-                    <td>${item.rank_score}</td>
+                    <td class="${magicClass}" style="text-align: center; font-weight: 600;" title="${escapeHTML(magicTooltip)}">${magicDisplay}</td>
                     ${getExternalLinksHTML(item.ticker)}
                 </tr>`;
             } else if (type === 'reit') {
                 let rankIcon = '';
                 let rankClass = '';
-                if (currentTab === 'br-fiis') {
-                    if (item.final_rank === 1) { rankIcon = '🏆'; rankClass = 'rank-1'; }
-                    else if (item.final_rank === 2) { rankIcon = '🏅'; rankClass = 'rank-2'; }
-                    else if (item.final_rank === 3) { rankIcon = '🥉'; rankClass = 'rank-3'; }
-                    else if (item.final_rank === 4) { rankIcon = '🎖️'; rankClass = 'rank-4'; }
-                    else if (item.final_rank === 5) { rankIcon = '🌟'; rankClass = 'rank-5'; }
-                }
+                if (item.final_rank === 1) { rankIcon = '🏆'; rankClass = 'rank-1'; }
+                else if (item.final_rank === 2) { rankIcon = '🏅'; rankClass = 'rank-2'; }
+                else if (item.final_rank === 3) { rankIcon = '🥉'; rankClass = 'rank-3'; }
+                else if (item.final_rank === 4) { rankIcon = '🎖️'; rankClass = 'rank-4'; }
+                else if (item.final_rank === 5) { rankIcon = '🌟'; rankClass = 'rank-5'; }
 
                 rowHTML += `<tr class="${rankClass}">`;
-                if (currentTab === 'br-fiis') {
-                    rowHTML += `<td style="font-size: 1.1rem; text-align: center;">${item.final_rank || '-'} ${rankIcon}</td>`;
-                }
+                rowHTML += `<td style="font-size: 1.1rem; text-align: center;">${item.final_rank || '-'} ${rankIcon}</td>`;
 
                 let priceStyle = '';
                 if (currentTab === 'br-fiis' && item.ceiling_price && item.price < item.ceiling_price) {
@@ -1592,7 +1674,6 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td>${formatLiquidity(item.liquidez)}</td>
                         <td>${item.vacancia !== null && item.vacancia !== undefined ? formatPercent(item.vacancia) : '-'}</td>
                         <td class="${item.sharpe_ratio !== null ? (item.sharpe_ratio > 0 ? 'good-metric' : 'bad-metric') : ''}">${item.sharpe_ratio !== null ? formatNumber(item.sharpe_ratio) : '-'}</td>
-                        <td>${item.rank_score !== null && item.rank_score !== undefined ? item.rank_score : '-'}</td>
                         ${getExternalLinksHTML(item.ticker)}
                     `;
                 } else {
@@ -1613,6 +1694,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }).join('');
 
         tableBody.innerHTML = rows;
+        applyColumnOrderToBody();
     }
 
     // --- About App Page ---

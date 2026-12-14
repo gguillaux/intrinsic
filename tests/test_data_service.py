@@ -68,7 +68,8 @@ class TestPopulateYfinanceFundamentals:
         assert data['pe'] == 20.0
         assert data['peg'] == 1.5
         assert data['roe'] == 25.0     # ×100
-        assert data['roic'] == 10.0    # ×100
+        assert data['roa'] == 10.0     # ×100 (ROA, not mislabeled as ROIC)
+        assert data['roic'] is None
         assert data['net_margin'] == 15.0  # ×100
         assert data['dividend_yield'] == 0.34  # NOT ×100
 

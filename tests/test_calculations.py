@@ -9,6 +9,10 @@ from app.domain.calculations import (
     apply_magic_formula,
     compute_eps_cagr,
     compute_peg,
+    is_financial_institution,
+    STOCK_RANKING_INDICATORS,
+    FII_RANKING_INDICATORS,
+    US_REIT_RANKING_INDICATORS,
     FII_MIN_DAILY_LIQUIDITY,
 )
 
@@ -243,6 +247,48 @@ class TestApplyMagicFormula:
         assert res[0]["magic_pct_roc"] == 100.0
         assert res[0]["magic_pct_score"] == 100.0
 
+    def test_financial_institutions_use_ep_and_roe_in_magic_formula(self):
+        banks = [
+            {"ticker": "ITUB4", "industry": "Banks - Diversified", "pe": 6.0, "roe": 22.0},  # ey = 100/6 = 16.67
+            {"ticker": "BBDC4", "sector": "Financial Services", "earnings_yield": 12.0, "roe": 15.0},
+        ]
+        res = apply_magic_formula(banks)
+        by_ticker = {item["ticker"]: item for item in res}
+
+        assert by_ticker["ITUB4"]["magic_variant"] == "financial"
+        assert by_ticker["ITUB4"]["magic_rank"] == 1
+        assert by_ticker["ITUB4"]["magic_pct_score"] == 100.0
+
+        assert by_ticker["BBDC4"]["magic_variant"] == "financial"
+        assert by_ticker["BBDC4"]["magic_rank"] == 2
+        assert by_ticker["BBDC4"]["magic_pct_score"] == 0.0
+
+    def test_mixed_classic_and_financial_unified_ranking(self):
+        stocks = [
+            # Classic
+            {"ticker": "IND_A", "ebit_ev": 15.0, "roc_gb": 40.0},  # Top classic (pct: 100, 100 -> 100)
+            {"ticker": "IND_B", "ebit_ev": 8.0, "roc_gb": 20.0},   # Bottom classic (pct: 0, 0 -> 0)
+            # Financials
+            {"ticker": "ITUB4", "industry": "Banks", "earnings_yield": 18.0, "roe": 22.0}, # Top bank (pct: 100, 100 -> 100)
+            {"ticker": "BBDC4", "industry": "Banks", "earnings_yield": 10.0, "roe": 14.0}, # Bottom bank (pct: 0, 0 -> 0)
+            # Ineligible
+            {"ticker": "BAD_BANK", "industry": "Banks", "earnings_yield": None, "roe": 10.0},
+        ]
+        res = apply_magic_formula(stocks)
+        by_ticker = {item["ticker"]: item for item in res}
+
+        # Check variants
+        assert by_ticker["IND_A"]["magic_variant"] == "classic"
+        assert by_ticker["IND_B"]["magic_variant"] == "classic"
+        assert by_ticker["ITUB4"]["magic_variant"] == "financial"
+        assert by_ticker["BBDC4"]["magic_variant"] == "financial"
+        assert by_ticker["BAD_BANK"]["magic_variant"] is None
+        assert by_ticker["BAD_BANK"]["magic_rank"] is None
+
+        # Ranks must be 1..4 without gaps or duplicates
+        ranks = sorted([by_ticker[t]["magic_rank"] for t in ["IND_A", "IND_B", "ITUB4", "BBDC4"]])
+        assert ranks == [1, 2, 3, 4]
+
     def test_tie_breaking_by_earnings_yield(self):
         # Tie in magic_score (score = 3):
         # T1: EY rank 1 (15%), ROC rank 2 (20%) -> score 3
@@ -260,6 +306,7 @@ class TestApplyMagicFormula:
         assert by_ticker["T2"]["magic_rank"] == 2
         assert by_ticker["T1"]["magic_pct_score"] == 50.0
         assert by_ticker["T2"]["magic_pct_score"] == 50.0
+
 
 
 class TestComputeEpsCagr:
@@ -370,5 +417,112 @@ class TestRankingNeutralPeg:
         assert by_ticker['S1']['final_rank'] == 1
         assert by_ticker['S3']['final_rank'] == 2
         assert by_ticker['S2']['final_rank'] == 3
+
+
+class TestEnhancedRanking:
+    def test_indicator_weights_sum_to_one(self):
+        stock_sum = sum(ind["weight"] for ind in STOCK_RANKING_INDICATORS)
+        fii_sum = sum(ind["weight"] for ind in FII_RANKING_INDICATORS)
+        us_reit_sum = sum(ind["weight"] for ind in US_REIT_RANKING_INDICATORS)
+        assert stock_sum == pytest.approx(1.0)
+        assert fii_sum == pytest.approx(1.0)
+        assert us_reit_sum == pytest.approx(1.0)
+
+    def test_debt_ebit_net_cash_ranks_better_than_high_debt(self):
+        # S_CASH has net cash (debt_ebit = -2.0)
+        # S_LOW has low debt (debt_ebit = 0.5)
+        # S_HIGH has high debt (debt_ebit = 4.0)
+        stocks = [
+            {"ticker": "S_HIGH", "debt_ebit": 4.0, "pe": 10.0},
+            {"ticker": "S_CASH", "debt_ebit": -2.0, "pe": 10.0},
+            {"ticker": "S_LOW", "debt_ebit": 0.5, "pe": 10.0},
+        ]
+        result = calculate_ranking(stocks, 'stock')
+        by_ticker = {item['ticker']: item for item in result}
+        assert by_ticker["S_CASH"]["final_rank"] == 1
+        assert by_ticker["S_LOW"]["final_rank"] == 2
+        assert by_ticker["S_HIGH"]["final_rank"] == 3
+
+    def test_financial_institutions_neutral_for_debt_and_fcf(self):
+        # Bank B has no debt_ebit and no p_fcf because it is a bank
+        # Company NonFin has no debt_ebit and no p_fcf because it is missing data
+        # Both have identical pe = 8.0
+        stocks = [
+            {"ticker": "ITUB4.SA", "sector": "Financial Services", "pe": 8.0, "debt_ebit": None, "p_fcf": None},
+            {"ticker": "INDUS", "sector": "Technology", "pe": 8.0, "debt_ebit": None, "p_fcf": None},
+        ]
+        result = calculate_ranking(stocks, 'stock')
+        by_ticker = {item['ticker']: item for item in result}
+        # ITUB4 should get neutral scores for debt_ebit and p_fcf, while INDUS gets penalties
+        assert by_ticker["ITUB4.SA"]["rank_score"] < by_ticker["INDUS"]["rank_score"]
+        assert by_ticker["ITUB4.SA"]["final_rank"] == 1
+        assert by_ticker["INDUS"]["final_rank"] == 2
+
+    def test_eps_not_in_ranking_and_ebit_ev_influences_ranking(self):
+        # Two stocks with identical fundamentals except EPS: rank should NOT change based on EPS
+        stocks_eps = [
+            {"ticker": "HIGH_EPS", "eps": 1000.0, "pe": 10.0, "ebit_ev": 10.0},
+            {"ticker": "LOW_EPS", "eps": 0.05, "pe": 10.0, "ebit_ev": 10.0},
+        ]
+        result_eps = calculate_ranking(stocks_eps, 'stock')
+        by_eps = {item['ticker']: item for item in result_eps}
+        assert by_eps["HIGH_EPS"]["rank_score"] == by_eps["LOW_EPS"]["rank_score"]
+
+        # But differing ebit_ev DOES influence the rank (higher EBIT/EV is better)
+        stocks_ey = [
+            {"ticker": "HIGH_EY", "pe": 10.0, "ebit_ev": 20.0},
+            {"ticker": "LOW_EY", "pe": 10.0, "ebit_ev": 5.0},
+        ]
+        result_ey = calculate_ranking(stocks_ey, 'stock')
+        by_ey = {item['ticker']: item for item in result_ey}
+        assert by_ey["HIGH_EY"]["final_rank"] == 1
+        assert by_ey["LOW_EY"]["final_rank"] == 2
+
+    def test_fii_vacancy_influences_ranking_and_neutral_when_missing(self):
+        # FII_LOW_VAC (0% vacancy) should beat FII_HIGH_VAC (25% vacancy)
+        # FII_PAPER (None vacancy) should get neutral score, beating HIGH_VAC
+        fiis = [
+            {"ticker": "FII_HIGH_VAC", "ffo_yield": 8.0, "vacancia": 25.0},
+            {"ticker": "FII_LOW_VAC", "ffo_yield": 8.0, "vacancia": 0.0},
+            {"ticker": "FII_PAPER", "ffo_yield": 8.0, "vacancia": None},
+        ]
+        result = calculate_ranking(fiis, 'reit')
+        by_ticker = {item['ticker']: item for item in result}
+        assert by_ticker["FII_LOW_VAC"]["final_rank"] == 1
+        assert by_ticker["FII_PAPER"]["final_rank"] == 2
+        assert by_ticker["FII_HIGH_VAC"]["final_rank"] == 3
+
+    def test_us_reit_ranking(self):
+        reits = [
+            {"ticker": "REIT_VALUE", "p_vpa": 0.9, "p_a": 0.6, "dividend_yield": 7.0},
+            {"ticker": "REIT_EXPENSIVE", "p_vpa": 3.0, "p_a": 2.0, "dividend_yield": 2.5},
+        ]
+        result = calculate_ranking(reits, 'us_reit')
+        by_ticker = {item['ticker']: item for item in result}
+        assert by_ticker["REIT_VALUE"]["final_rank"] == 1
+        assert by_ticker["REIT_EXPENSIVE"]["final_rank"] == 2
+
+    def test_ranking_contract_and_column_coverage(self):
+        """
+        Architecture contract test:
+        Ensures that every metric indicator in the ranking is a known attribute of StockMetrics,
+        has a strictly positive weight, a valid boolean direction ('asc'), and an executable filter.
+        """
+        from app.domain.models import StockMetrics
+        valid_fields = set(StockMetrics.__dataclass_fields__.keys())
+
+        for name, indicators in [
+            ("STOCK", STOCK_RANKING_INDICATORS),
+            ("FII", FII_RANKING_INDICATORS),
+            ("US_REIT", US_REIT_RANKING_INDICATORS),
+        ]:
+            assert sum(ind["weight"] for ind in indicators) == pytest.approx(1.0)
+            for ind in indicators:
+                assert ind["key"] in valid_fields, f"Indicator {ind['key']} in {name} is not on StockMetrics"
+                assert ind["weight"] > 0
+                assert isinstance(ind["asc"], bool)
+                assert callable(ind["filter"])
+
+
 
 

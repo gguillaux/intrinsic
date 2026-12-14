@@ -62,6 +62,43 @@ def compute_peg(pe: Optional[float], growth_pct: Optional[float]) -> Tuple[Optio
     return peg, None
 
 
+# --- ROIC (Return on Invested Capital) ---
+
+def compute_roic(
+    ebit: Optional[float],
+    tax_rate: Optional[float],
+    total_debt: Optional[float],
+    equity: Optional[float],
+    cash: Optional[float] = 0.0,
+    statutory_tax_rate: float = 0.25,
+) -> Optional[float]:
+    """
+    Computes Return on Invested Capital (ROIC) as a percentage.
+
+    Formula:
+        NOPAT = EBIT * (1 - effective_tax_rate)
+        Invested Capital = Total Debt + Stockholders' Equity - Cash
+        ROIC (%) = (NOPAT / Invested Capital) * 100
+
+    Falls back to `statutory_tax_rate` when `tax_rate` is missing or outside [0, 0.60].
+    Returns None when required inputs are missing or Invested Capital <= 0.
+    """
+    if ebit is None or total_debt is None or equity is None:
+        return None
+
+    if tax_rate is not None and 0.0 <= tax_rate <= 0.60:
+        eff_tax = tax_rate
+    else:
+        eff_tax = statutory_tax_rate
+
+    nopat = float(ebit) * (1.0 - float(eff_tax))
+    invested_capital = float(total_debt) + float(equity) - float(cash or 0.0)
+    if invested_capital <= 0:
+        return None
+
+    return round((nopat / invested_capital) * 100.0, 2)
+
+
 # --- Ceiling Price (Preço Teto) ---
 
 def compute_ceiling_price(
@@ -106,7 +143,88 @@ def compute_total_return_12m(
     return round(val_12m + (dividend_yield or 0.0), 2)
 
 
-# --- Sharpe Ratio (Parkinson Volatility) ---
+# --- Volatility & Sharpe Ratio (Daily Total Returns) ---
+
+def compute_annualized_volatility(
+    daily_closes: List[float],
+    daily_dividends: Optional[List[float]] = None,
+    min_obs: int = 200,
+    trading_days: int = 252,
+) -> Optional[float]:
+    """
+    Computes annualized volatility (%) from daily total-return log returns.
+
+    For each day t >= 1:
+        r_t = ln((P_t + D_t) / P_{t-1})
+    Annualized volatility (%) = sample_std(r) * sqrt(trading_days) * 100.
+
+    Returns None if fewer than `min_obs` valid price observations are provided
+    or if volatility is zero.
+    """
+    if not daily_closes or len(daily_closes) < min_obs:
+        return None
+
+    divs = daily_dividends if (daily_dividends and len(daily_dividends) == len(daily_closes)) else [0.0] * len(daily_closes)
+
+    log_returns: List[float] = []
+    for i in range(1, len(daily_closes)):
+        prev_p = daily_closes[i - 1]
+        curr_p = daily_closes[i]
+        div = divs[i] or 0.0
+        if prev_p and prev_p > 0 and curr_p and (curr_p + div) > 0:
+            log_returns.append(math.log((curr_p + div) / prev_p))
+
+    if len(log_returns) < (min_obs - 1):
+        return None
+
+    n = len(log_returns)
+    mean_r = sum(log_returns) / n
+    variance = sum((r - mean_r) ** 2 for r in log_returns) / (n - 1)
+    if variance <= 0:
+        return None
+
+    ann_vol_pct = math.sqrt(variance) * math.sqrt(trading_days) * 100.0
+    return round(ann_vol_pct, 4)
+
+
+def compute_sharpe_from_returns(
+    daily_closes: List[float],
+    daily_dividends: Optional[List[float]] = None,
+    rf_annual_pct: float = 10.5,
+    annual_return_pct: Optional[float] = None,
+    min_obs: int = 200,
+    trading_days: int = 252,
+) -> Optional[float]:
+    """
+    Computes the Sharpe Ratio from daily total-return series:
+        Sharpe = (AnnualReturn - RiskFreeRate) / AnnualizedVolatility
+
+    If `annual_return_pct` is omitted, it is computed directly from the compounded
+    daily total-return series (annualized to `trading_days`).
+    """
+    vol_pct = compute_annualized_volatility(
+        daily_closes, daily_dividends=daily_dividends, min_obs=min_obs, trading_days=trading_days
+    )
+    if vol_pct is None or vol_pct <= 0:
+        return None
+
+    if annual_return_pct is None:
+        divs = daily_dividends if (daily_dividends and len(daily_dividends) == len(daily_closes)) else [0.0] * len(daily_closes)
+        cum_log = 0.0
+        count = 0
+        for i in range(1, len(daily_closes)):
+            prev_p = daily_closes[i - 1]
+            curr_p = daily_closes[i]
+            div = divs[i] or 0.0
+            if prev_p and prev_p > 0 and curr_p and (curr_p + div) > 0:
+                cum_log += math.log((curr_p + div) / prev_p)
+                count += 1
+        if count == 0:
+            return None
+        annual_return_pct = (math.exp(cum_log * (trading_days / count)) - 1.0) * 100.0
+
+    return round((annual_return_pct - rf_annual_pct) / vol_pct, 4)
+
 
 def compute_sharpe_ratio(
     min_52w: Optional[float],
@@ -149,30 +267,64 @@ def compute_sharpe_ratio(
     return (return_decimal - selic_decimal) / parkinson_volatility
 
 
+def is_financial_institution(item: Dict[str, Any]) -> bool:
+    """Identifies banks, insurers and financial service companies where debt/EBIT and P/FCF are not applicable."""
+    industry = (item.get("industry") or "").lower()
+    sector = (item.get("sector") or "").lower()
+    segmento = (item.get("segmento") or "").lower()
+    ticker = (item.get("ticker") or "").upper().replace(".SA", "")
+
+    if any(k in industry for k in ("bank", "insurance", "capital markets", "credit services", "financial conglomerates", "asset management")):
+        return True
+    if any(k in sector for k in ("financial", "bank", "insurance")):
+        return True
+    if any(k in segmento for k in ("banco", "financeiro", "segurador", "previdência")):
+        return True
+    financial_prefixes = (
+        "ITUB", "BBDC", "BBAS", "SANB", "BPAC", "BRSR", "BRBI", "ABCB", "BMGB",
+        "BBSE", "CXSE", "PSSA", "WIZC", "IRBR", "SAUD", "B3SA"
+    )
+    if any(ticker.startswith(b) for b in financial_prefixes):
+        return True
+    return False
+
+
 # --- Ranking Algorithm ---
 
-# Default ranking weights for stocks (all equal)
+# Default ranking weights for stocks (balanced across Valuation 40%, Quality 32%, Solvency 15%, Yield 13%)
+# Sum of weights = 1.00
 STOCK_RANKING_INDICATORS = [
-    {"key": "peg",            "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0, "neutral_if_missing": True},
-    {"key": "p_fcf",          "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0},
-    {"key": "pe",             "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0},
-    {"key": "eps",            "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
-    {"key": "debt_ebit",      "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 1.0},
-    {"key": "roic",           "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
-    {"key": "roe",            "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
-    {"key": "net_margin",     "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
-    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 1.0},
+    {"key": "peg",            "filter": lambda v: v is not None and v > 0,                                             "asc": True,  "weight": 0.10, "neutral_if_missing": True},
+    {"key": "p_fcf",          "filter": lambda v: v is not None and v > 0,                                             "asc": True,  "weight": 0.08, "neutral_for_financials": True},
+    {"key": "pe",             "filter": lambda v: v is not None and v > 0,                                             "asc": True,  "weight": 0.08},
+    {"key": "ebit_ev",        "filter": lambda v: v is not None and v > 0,                                             "asc": False, "weight": 0.10},
+    {"key": "p_a",            "filter": lambda v: v is not None and v > 0,                                             "asc": True,  "weight": 0.04, "neutral_if_missing": True},
+    {"key": "debt_ebit",      "filter": lambda v: v is not None and isinstance(v, (int, float)) and math.isfinite(v), "asc": True,  "weight": 0.15, "neutral_for_financials": True},
+    {"key": "roic",           "filter": lambda v: v is not None and v > 0,                                             "asc": False, "weight": 0.12, "neutral_for_financials": True},
+    {"key": "roe",            "filter": lambda v: v is not None and v > 0,                                             "asc": False, "weight": 0.10},
+    {"key": "net_margin",     "filter": lambda v: v is not None and v > 0,                                             "asc": False, "weight": 0.10},
+    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,                                             "asc": False, "weight": 0.13},
 ]
 
-# FII ranking: recurring cash generation (FFO Yield) leads, since DY can be
-# inflated by asset sales or reserves. P/VP, risk-adjusted return and
-# dividend growth follow; raw DY has the lowest weight.
+# FII ranking: recurring cash generation (FFO Yield) leads, followed by P/VP, Sharpe, Dividend Growth, Vacancy, and DY.
+# Sum of weights = 1.00
 FII_RANKING_INDICATORS = [
-    {"key": "ffo_yield",      "filter": lambda v: v is not None and v > 0, "asc": False, "weight": 0.25},
-    {"key": "p_vpa",          "filter": lambda v: v is not None and v > 0, "asc": True,  "weight": 0.20},
-    {"key": "sharpe_ratio",   "filter": lambda v: v is not None,           "asc": False, "weight": 0.20},
-    {"key": "dy_cagr",        "filter": lambda v: v is not None,           "asc": False, "weight": 0.20},
-    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0, "asc": False, "weight": 0.15},
+    {"key": "ffo_yield",      "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 0.25},
+    {"key": "p_vpa",          "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 0.20},
+    {"key": "sharpe_ratio",   "filter": lambda v: v is not None,                      "asc": False, "weight": 0.15},
+    {"key": "dy_cagr",        "filter": lambda v: v is not None,                      "asc": False, "weight": 0.15},
+    {"key": "vacancia",       "filter": lambda v: v is not None and v >= 0,           "asc": True,  "weight": 0.15, "neutral_if_missing": True},
+    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 0.10},
+]
+
+# US REIT ranking indicators:
+# Based on the ratios available from yfinance and displayed in the US REITs tab:
+# P/VPA (priceToBook), P/A (priceToAssets), and Dividend Yield.
+# Sum of weights = 1.00
+US_REIT_RANKING_INDICATORS = [
+    {"key": "p_vpa",          "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 0.40},
+    {"key": "p_a",            "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 0.30, "neutral_if_missing": True},
+    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 0.30},
 ]
 
 # FIIs trading less than this (R$/day, 2-month average) are shown but not ranked.
@@ -188,15 +340,19 @@ def calculate_ranking(data: List[Dict[str, Any]], asset_type: str) -> List[Dict[
 
     Args:
         data: List of metric dictionaries.
-        asset_type: Either 'stock' or 'reit'.
+        asset_type: 'stock', 'reit', or 'us_reit'.
 
     Returns:
         The same list with 'rank_score' and 'final_rank' fields populated.
     """
-    if asset_type not in ('stock', 'reit'):
+    if asset_type in ('stock', 'stocks'):
+        indicators = STOCK_RANKING_INDICATORS
+    elif asset_type in ('reit', 'fiis', 'br_fii'):
+        indicators = FII_RANKING_INDICATORS
+    elif asset_type in ('us_reit', 'us_reits'):
+        indicators = US_REIT_RANKING_INDICATORS
+    else:
         return data
-
-    indicators = STOCK_RANKING_INDICATORS if asset_type == 'stock' else FII_RANKING_INDICATORS
 
     # Initialize scores
     for item in data:
@@ -206,35 +362,57 @@ def calculate_ranking(data: List[Dict[str, Any]], asset_type: str) -> List[Dict[
         key = indicator['key']
         valid_items = []
         invalid_items = []
+        neutral_items = []
 
         for item in data:
+            if indicator.get('neutral_for_financials') and is_financial_institution(item):
+                neutral_items.append(item)
+                continue
+
             value = item.get(key)
             if value is not None and indicator['filter'](value):
                 valid_items.append(item)
             else:
-                invalid_items.append(item)
+                if indicator.get('neutral_if_missing', False):
+                    neutral_items.append(item)
+                else:
+                    invalid_items.append(item)
 
         # Sort valid items by indicator value
         valid_items.sort(key=lambda x: x.get(key, 0), reverse=not indicator['asc'])
 
-        # Assign position-based scores
-        for position, item in enumerate(valid_items):
-            item['rank_score'] += (position + 1) * indicator['weight']
+        # Assign position-based scores with fair average rank for ties
+        i = 0
+        n_valid = len(valid_items)
+        while i < n_valid:
+            j = i
+            val_i = valid_items[i].get(key)
+            while j < n_valid and valid_items[j].get(key) == val_i:
+                j += 1
+            avg_rank = ((i + 1) + j) / 2.0
+            for k in range(i, j):
+                valid_items[k]['rank_score'] += avg_rank * indicator['weight']
+            i = j
 
-        # Handle invalid / missing items
-        if indicator.get('neutral_if_missing', False):
-            # Impute neutral midpoint rank ((len(valid_items) + 1) / 2.0)
-            # so unobserved assets neither get an unfair top rank (0 pts) nor harsh penalty
-            neutral_score = ((len(valid_items) + 1) / 2.0) * indicator['weight']
-            for item in invalid_items:
-                item['rank_score'] += neutral_score
-        else:
-            penalty = (len(valid_items) + 1) * indicator['weight']
-            for item in invalid_items:
-                item['rank_score'] += penalty
+        # Impute neutral midpoint rank for neutral items
+        neutral_score = ((len(valid_items) + 1) / 2.0) * indicator['weight']
+        for item in neutral_items:
+            item['rank_score'] += neutral_score
 
-    # Assign final ranks
-    sorted_by_score = sorted(data, key=lambda x: x['rank_score'])
+        # Penalty for invalid items
+        penalty = (len(valid_items) + 1) * indicator['weight']
+        for item in invalid_items:
+            item['rank_score'] += penalty
+
+    # Assign final ranks with deterministic tie-breaking
+    sorted_by_score = sorted(
+        data,
+        key=lambda x: (
+            x.get('rank_score') if x.get('rank_score') is not None else float('inf'),
+            -(x.get('ebit_ev') or x.get('ffo_yield') or x.get('dividend_yield') or 0.0),
+            x.get('ticker', '')
+        )
+    )
     for position, item in enumerate(sorted_by_score):
         item['final_rank'] = position + 1
         item['rank_score'] = round(item['rank_score'], 2)
@@ -273,9 +451,13 @@ def enrich_fii_metrics(
         item['total_return_12m'] = compute_total_return_12m(
             item.get('val_12m'), item.get('dividend_yield')
         )
-        item['sharpe_ratio'] = compute_sharpe_ratio(
-            item.get('min_52w'), item.get('max_52w'), item['total_return_12m'], selic_rate
-        )
+        vol_1y = item.get('volatility_1y')
+        if vol_1y is not None and vol_1y > 0 and item['total_return_12m'] is not None:
+            item['sharpe_ratio'] = round((item['total_return_12m'] - selic_rate) / vol_1y, 4)
+        else:
+            item['sharpe_ratio'] = compute_sharpe_ratio(
+                item.get('min_52w'), item.get('max_52w'), item['total_return_12m'], selic_rate
+            )
 
     def is_liquid(item: Dict[str, Any]) -> bool:
         liquidity = item.get('liquidez')
@@ -292,19 +474,24 @@ def enrich_fii_metrics(
 
 def apply_magic_formula(data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
-    Computes cross-sectional Joel Greenblatt Magic Formula ranking for a list of stocks.
+    Computes cross-sectional Joel Greenblatt Magic Formula ranking for a list of stocks,
+    supporting both standard industrial companies and a financial institution variant.
 
-    Eligible stocks must have positive EBIT/EV (ebit_ev > 0) and positive
-    Greenblatt ROC (roc_gb > 0).
+    1. Classic Variant (Industrials / Services):
+       - Yield metric: EBIT / Enterprise Value (ebit_ev > 0)
+       - Quality metric: Return on Capital (roc_gb > 0 = EBIT / (NWC + Net PPE))
+       - Assigned magic_variant = 'classic'
 
-    Ranking method:
-      1. rank_ey: position sorted by ebit_ev descending (1 = highest earnings yield)
-      2. rank_roc: position sorted by roc_gb descending (1 = highest return on capital)
-      3. magic_score: rank_ey + rank_roc (lower is better)
-      4. magic_rank: 1..N sorted by magic_score ascending (ties broken by ebit_ev descending)
+    2. Financial Variant (Banks, Insurers, Financial Services):
+       - As EV and NWC are economically distorted for financial firms, uses:
+         - Yield metric: Earnings Yield (EPS / Price = 1 / P/E, > 0)
+         - Quality metric: Return on Equity (ROE, > 0)
+       - Assigned magic_variant = 'financial'
 
-    Ineligible stocks (e.g. financials/banks without NWC, missing EBIT, negative EV/EBIT)
-    receive None for all magic_* fields.
+    3. Unified Ranking:
+       - Ranks within respective peer group to obtain percentile scores (0 to 100).
+       - Merges both groups by composite percentile score (magic_pct_score descending).
+       - Assigns unified 1..N magic_rank across all eligible stocks.
     """
     for item in data:
         item['magic_rank_ey'] = None
@@ -314,62 +501,99 @@ def apply_magic_formula(data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         item['magic_pct_ey'] = None
         item['magic_pct_roc'] = None
         item['magic_pct_score'] = None
+        item['magic_variant'] = None
 
-    eligible = [
-        item for item in data
-        if item.get('ebit_ev') is not None and item.get('ebit_ev') > 0
-        and item.get('roc_gb') is not None and item.get('roc_gb') > 0
-    ]
+    classic_group: List[Tuple[Dict[str, Any], float, float]] = []
+    financial_group: List[Tuple[Dict[str, Any], float, float]] = []
 
-    if not eligible:
+    for item in data:
+        if is_financial_institution(item):
+            ey = item.get('earnings_yield')
+            if ey is None and item.get('pe') is not None and item.get('pe') > 0:
+                ey = round(100.0 / float(item['pe']), 2)
+            qual = item.get('roe')
+            if ey is not None and ey > 0 and qual is not None and qual > 0:
+                financial_group.append((item, float(ey), float(qual)))
+        else:
+            ey = item.get('ebit_ev')
+            qual = item.get('roc_gb')
+            if ey is not None and ey > 0 and qual is not None and qual > 0:
+                classic_group.append((item, float(ey), float(qual)))
+
+    if not classic_group and not financial_group:
         return data
 
-    # 1. Rank on EBIT / EV (Earnings Yield) descending
-    sorted_by_ey = sorted(eligible, key=lambda x: x['ebit_ev'], reverse=True)
-    curr_rank = 1
-    for i, item in enumerate(sorted_by_ey):
-        if i > 0 and item['ebit_ev'] < sorted_by_ey[i - 1]['ebit_ev']:
-            curr_rank = i + 1
-        item['magic_rank_ey'] = curr_rank
+    def _rank_group(group: List[Tuple[Dict[str, Any], float, float]], variant_name: str) -> None:
+        n = len(group)
+        # Rank by Yield descending
+        sorted_ey = sorted(group, key=lambda x: x[1], reverse=True)
+        curr_rank = 1
+        for i, (item, ey, qual) in enumerate(sorted_ey):
+            if i > 0 and ey < sorted_ey[i - 1][1]:
+                curr_rank = i + 1
+            item['magic_rank_ey'] = curr_rank
 
-    # 2. Rank on ROC (Return on Capital) descending
-    sorted_by_roc = sorted(eligible, key=lambda x: x['roc_gb'], reverse=True)
-    curr_rank = 1
-    for i, item in enumerate(sorted_by_roc):
-        if i > 0 and item['roc_gb'] < sorted_by_roc[i - 1]['roc_gb']:
-            curr_rank = i + 1
-        item['magic_rank_roc'] = curr_rank
+        # Rank by Quality descending
+        sorted_qual = sorted(group, key=lambda x: x[2], reverse=True)
+        curr_rank = 1
+        for i, (item, ey, qual) in enumerate(sorted_qual):
+            if i > 0 and qual < sorted_qual[i - 1][2]:
+                curr_rank = i + 1
+            item['magic_rank_roc'] = curr_rank
 
-    # 3. Percentiles and combined score
-    n_eligible = len(eligible)
-    for item in eligible:
-        item['magic_score'] = item['magic_rank_ey'] + item['magic_rank_roc']
-        if n_eligible > 1:
-            pct_ey_raw = 100.0 * (1.0 - (item['magic_rank_ey'] - 1) / (n_eligible - 1))
-            pct_roc_raw = 100.0 * (1.0 - (item['magic_rank_roc'] - 1) / (n_eligible - 1))
-        else:
-            pct_ey_raw = 100.0
-            pct_roc_raw = 100.0
-        item['magic_pct_ey'] = round(pct_ey_raw, 1)
-        item['magic_pct_roc'] = round(pct_roc_raw, 1)
-        item['magic_pct_score'] = round((pct_ey_raw + pct_roc_raw) / 2.0, 1)
+        for item, ey, qual in group:
+            item['magic_variant'] = variant_name
+            item['magic_score'] = item['magic_rank_ey'] + item['magic_rank_roc']
+            if n > 1:
+                pct_ey_raw = 100.0 * (1.0 - (item['magic_rank_ey'] - 1) / (n - 1))
+                pct_qual_raw = 100.0 * (1.0 - (item['magic_rank_roc'] - 1) / (n - 1))
+            else:
+                pct_ey_raw = 100.0
+                pct_qual_raw = 100.0
+            item['magic_pct_ey'] = round(pct_ey_raw, 1)
+            item['magic_pct_roc'] = round(pct_qual_raw, 1)
+            item['magic_pct_score'] = round((pct_ey_raw + pct_qual_raw) / 2.0, 1)
+            item['_magic_ey_val'] = ey
+            item['_magic_qual_val'] = qual
 
-    # 4. Final Magic Rank: lower score is better; ties broken by higher ebit_ev, then roc_gb
+    if classic_group:
+        _rank_group(classic_group, 'classic')
+    if financial_group:
+        _rank_group(financial_group, 'financial')
+
+    all_eligible = [t[0] for t in classic_group] + [t[0] for t in financial_group]
+
+    # Sort unified list: higher magic_pct_score is better.
+    # Ties broken by: higher magic_pct_ey, then higher raw yield value, then higher raw quality value
     sorted_final = sorted(
-        eligible,
-        key=lambda x: (x['magic_score'], -(x['ebit_ev'] or 0), -(x['roc_gb'] or 0))
+        all_eligible,
+        key=lambda x: (
+            -(x.get('magic_pct_score') or 0),
+            -(x.get('magic_pct_ey') or 0),
+            -(x.get('_magic_ey_val') or 0),
+            -(x.get('_magic_qual_val') or 0),
+        )
     )
+
     curr_rank = 1
     for i, item in enumerate(sorted_final):
         if i > 0 and (
-            item['magic_score'], item['ebit_ev'], item['roc_gb']
+            item.get('magic_pct_score'),
+            item.get('magic_pct_ey'),
+            item.get('_magic_ey_val'),
+            item.get('_magic_qual_val'),
         ) != (
-            sorted_final[i - 1]['magic_score'],
-            sorted_final[i - 1]['ebit_ev'],
-            sorted_final[i - 1]['roc_gb'],
+            sorted_final[i - 1].get('magic_pct_score'),
+            sorted_final[i - 1].get('magic_pct_ey'),
+            sorted_final[i - 1].get('_magic_ey_val'),
+            sorted_final[i - 1].get('_magic_qual_val'),
         ):
             curr_rank = i + 1
         item['magic_rank'] = curr_rank
+
+    for item in all_eligible:
+        item.pop('_magic_ey_val', None)
+        item.pop('_magic_qual_val', None)
 
     return data
 

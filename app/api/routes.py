@@ -18,6 +18,7 @@ from ..services.data_service import (
     update_cache_expiration,
 )
 from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
+from ..providers.bcb_provider import get_macro_rates
 from ..services.index_service import get_index_composition
 from ..services.news_service import fetch_and_store_news
 from ..models import ParsedMetricsCache
@@ -111,20 +112,26 @@ def get_us_stocks(tickers: Optional[str] = None):
     apply_magic_formula(results)
     return calculate_ranking(results, 'stock')
 
+@router.get("/macro")
+def get_macro():
+    """Returns live Brazilian macro rates (Selic, CDI, IPCA 12m) from BCB SGS."""
+    return get_macro_rates()
+
 @router.get("/fiis/br")
 def get_br_fiis(
-    tickers: Optional[str] = None, 
-    ntnb: float = 6.0, 
-    spread: float = 4.0, 
-    selic: float = 10.5
+    tickers: Optional[str] = None,
+    ntnb: float = 6.0,
+    spread: float = 4.0,
+    selic: Optional[float] = None
 ):
     asset_list = parse_tickers(tickers)
     if not asset_list:
         asset_list = ["HGLG11.SA", "MXRF11.SA", "KNRI11.SA"]
-        
+
+    effective_selic = selic if selic is not None else get_macro_rates()["selic"]
     formatted = [t if t.endswith(".SA") else f"{t}.SA" for t in asset_list]
     results = fetch_many_reits(formatted, fetch_fn=fetch_reit_metrics)
-    return enrich_fii_metrics(results, ntnb_rate=ntnb, spread=spread, selic_rate=selic)
+    return enrich_fii_metrics(results, ntnb_rate=ntnb, spread=spread, selic_rate=effective_selic)
 
 @router.get("/reits/us")
 def get_us_reits(tickers: Optional[str] = None):
@@ -134,7 +141,7 @@ def get_us_reits(tickers: Optional[str] = None):
         
     results = fetch_many_stocks(asset_list, is_us_reit=True, fetch_fn=fetch_stock_metrics)
     apply_magic_formula(results)
-    return calculate_ranking(results, 'stock')
+    return calculate_ranking(results, 'us_reit')
 
 @router.get("/news")
 async def get_news(date: Optional[str] = None):

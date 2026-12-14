@@ -413,64 +413,12 @@ tbody tr:hover .name-sub {
     color: var(--danger);
 }
 
-.magic-cell {
-    white-space: nowrap;
-}
-
-.magic-sub {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-    display: block;
-    margin-top: 0.15rem;
-    opacity: 0.85;
-}
-
-tbody tr:hover .magic-sub {
-    color: var(--bg-surface);
-    opacity: 0.8;
-}
-
-.magic-score-badge {
-    display: inline-block;
-    font-size: 0.7rem;
+.magic-financial {
+    color: var(--accent) !important;
     font-weight: 700;
-    padding: 0.1rem 0.35rem;
-    border-radius: 3px;
-    margin-left: 0.35rem;
-    border: 1px solid currentColor;
-    vertical-align: middle;
 }
 
-.magic-score-high {
-    color: var(--success);
-    background-color: rgba(69, 165, 174, 0.12);
-}
 
-.magic-score-mid {
-    color: var(--accent);
-    background-color: rgba(236, 161, 58, 0.12);
-}
-
-.magic-score-low {
-    color: var(--text-secondary);
-    background-color: rgba(128, 128, 128, 0.1);
-}
-
-tbody tr:hover .magic-score-badge {
-    background-color: var(--bg-main);
-}
-
-tbody tr:hover .magic-score-high {
-    color: var(--success);
-}
-
-tbody tr:hover .magic-score-mid {
-    color: var(--accent);
-}
-
-tbody tr:hover .magic-score-low {
-    color: var(--text-secondary);
-}
 
 /* External Links Column */
 .links-cell {
@@ -1110,3 +1058,9 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: var(--text-secondary);
     border: 1px dashed var(--border);
 }
+
+/* --- Column drag & reorder --- */
+#valuation-table thead th[draggable="true"] { cursor: grab; }
+#valuation-table thead th.col-dragging { opacity: 0.4; cursor: grabbing; }
+#valuation-table thead th.col-drop-before { box-shadow: inset 3px 0 0 var(--accent, #00ff9f); }
+#valuation-table thead th.col-drop-after { box-shadow: inset -3px 0 0 var(--accent, #00ff9f); }

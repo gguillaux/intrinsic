@@ -2,13 +2,21 @@
 YFinance data provider strategy implementation.
 """
 import logging
-from typing import Dict, Any, Optional, List
+import threading
+import time
+from typing import Dict, Any, Optional, List, Tuple
 
 import pandas as pd
 import yfinance as yf
 
 from .base import MetricsProvider
-from ..domain.calculations import compute_eps_cagr, compute_peg
+from ..domain.calculations import (
+    compute_annualized_volatility,
+    compute_eps_cagr,
+    compute_peg,
+    compute_roic,
+    is_financial_institution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +34,14 @@ def populate_fundamentals(data: Dict[str, Any], info: Dict[str, Any]) -> None:
     yfinance returns ratios/margins as decimals (e.g. 0.15 = 15%),
     so percentage fields are multiplied by 100 to match internal format.
     """
+    sector = info.get('sector')
+    if sector:
+        data['sector'] = sector
+
+    industry = info.get('industry')
+    if industry:
+        data['industry'] = industry
+
     eps = info.get('trailingEps')
     if eps is not None:
         data['eps'] = round(float(eps), 2)
@@ -69,7 +85,7 @@ def populate_fundamentals(data: Dict[str, Any], info: Dict[str, Any]) -> None:
 
     roa = info.get('returnOnAssets')
     if roa is not None:
-        data['roic'] = round(float(roa) * 100, 2)
+        data['roa'] = round(float(roa) * 100, 2)
 
     margin = info.get('profitMargins')
     if margin is not None:
@@ -161,8 +177,50 @@ def resolve_peg(data: Dict[str, Any], financials: Any, info: Dict[str, Any]) -> 
     data["peg_reason"] = reason or "insufficient_history"
 
 
+_FX_CACHE: Dict[str, Tuple[float, float]] = {}
+_FX_LOCK = threading.Lock()
+_FX_TTL = 3600.0  # 1 hour
+
+
+def get_fx_rate(from_curr: Optional[str], to_curr: Optional[str]) -> Optional[float]:
+    """
+    Fetches the latest spot exchange rate from yfinance (e.g. USDBRL=X).
+    Returns 1.0 if currencies match. Cached for 1 hour with thread-safe locking.
+    """
+    if not from_curr or not to_curr:
+        return None
+    fc = from_curr.strip().upper()
+    tc = to_curr.strip().upper()
+    if fc == tc:
+        return 1.0
+
+    pair = f"{fc}{tc}"
+    now = time.time()
+    with _FX_LOCK:
+        if pair in _FX_CACHE:
+            rate, ts = _FX_CACHE[pair]
+            if now - ts < _FX_TTL:
+                return rate
+
+    symbol = f"{pair}=X"
+    try:
+        yf_ticker = yf.Ticker(symbol)
+        hist = yf_ticker.history(period="5d")
+        if hist is not None and not hist.empty:
+            closes = hist["Close"].dropna()
+            if not closes.empty:
+                rate = round(float(closes.iloc[-1]), 4)
+                with _FX_LOCK:
+                    _FX_CACHE[pair] = (rate, now)
+                return rate
+    except Exception as e:
+        logger.warning("Failed to fetch FX rate for %s: %s", symbol, e)
+
+    return None
+
+
 def compute_ttm_fcf(ticker: str, data: Dict[str, Any], yf_ticker: yf.Ticker) -> None:
-    """Computes trailing twelve months Price / Free Cash Flow (P/FCF)."""
+    """Computes trailing twelve months Price / Free Cash Flow (P/FCF) with FX normalization."""
     try:
         info = getattr(yf_ticker, "info", {})
         fast_info = getattr(yf_ticker, "fast_info", None)
@@ -188,11 +246,108 @@ def compute_ttm_fcf(ticker: str, data: Dict[str, Any], yf_ticker: yf.Ticker) -> 
                     ttm_fcf = fcf_annual.iloc[0]
 
         if price and shares and ttm_fcf:
-            fcf_per_share = ttm_fcf / shares
+            # Currency normalization for cross-currency reporting (e.g. FCF in USD, Price in BRL)
+            fin_curr = info.get("financialCurrency")
+            curr = info.get("currency")
+            fx_rate = 1.0
+            if fin_curr and curr and str(fin_curr).upper() != str(curr).upper():
+                fx = get_fx_rate(fin_curr, curr)
+                if fx is not None and fx > 0:
+                    fx_rate = fx
+                    data["fx_rate"] = fx
+                    data["fx_pair"] = f"{str(fin_curr).upper()}→{str(curr).upper()}"
+                else:
+                    return
+
+            fcf_trading = float(ttm_fcf) * fx_rate
+            fcf_per_share = fcf_trading / shares
             if fcf_per_share != 0:
-                data["p_fcf"] = float(price / fcf_per_share)
+                data["p_fcf"] = round(float(price / fcf_per_share), 2)
     except Exception as e:
         logger.warning("TTM P/FCF calculation failed for %s: %s", ticker, e)
+
+
+def _first_valid_from_df(df: Any, keys: Tuple[str, ...]) -> Optional[float]:
+    """Returns the most recent non-null float value for the first matching row key."""
+    if df is None or not hasattr(df, "index") or not hasattr(df, "columns") or len(df.columns) == 0:
+        return None
+    for key in keys:
+        if key in df.index:
+            vals = df.loc[key].dropna()
+            if len(vals) > 0:
+                try:
+                    return float(vals.iloc[0])
+                except (ValueError, TypeError):
+                    continue
+    return None
+
+
+def _extract_ebit(financials: Any, quarterly_financials: Any) -> Optional[float]:
+    """Extracts TTM EBIT (sum of 4 quarters) or falls back to latest annual EBIT."""
+    for df, is_quarterly in [(quarterly_financials, True), (financials, False)]:
+        if df is not None and hasattr(df, "index") and hasattr(df, "columns") and len(df.columns) > 0:
+            for row_name in ("EBIT", "Operating Income", "Total Operating Income As Reported"):
+                if row_name in df.index:
+                    vals = df.loc[row_name].dropna()
+                    if is_quarterly and len(vals) >= 4:
+                        return float(sum(vals.iloc[:4]))
+                    if not is_quarterly and len(vals) > 0:
+                        return float(vals.iloc[0])
+    return None
+
+
+def compute_stock_roic(
+    ticker: str,
+    data: Dict[str, Any],
+    info: Dict[str, Any],
+    financials: Any,
+    quarterly_financials: Any,
+    balance_sheet: Any,
+) -> Optional[float]:
+    """
+    Computes real ROIC = NOPAT / (Total Debt + Equity - Cash) from financial statements.
+    Returns None for financial institutions (banks/insurers) or when data is unavailable.
+    """
+    if is_financial_institution(data):
+        return None
+
+    ebit = _extract_ebit(financials, quarterly_financials)
+    if ebit is None:
+        return None
+
+    # Effective tax rate from annual financials
+    tax_rate = _first_valid_from_df(financials, ("Tax Rate For Calcs",))
+    if tax_rate is None:
+        tax_prov = _first_valid_from_df(financials, ("Tax Provision",))
+        pretax = _first_valid_from_df(financials, ("Pretax Income",))
+        if tax_prov is not None and pretax is not None and pretax > 0:
+            tax_rate = tax_prov / pretax
+
+    total_debt = _first_valid_from_df(balance_sheet, ("Total Debt",))
+    if total_debt is None and info.get("totalDebt") is not None:
+        total_debt = float(info["totalDebt"])
+
+    equity = _first_valid_from_df(
+        balance_sheet,
+        ("Stockholders Equity", "Common Stock Equity", "Total Equity Gross Minority Interest"),
+    )
+
+    cash = _first_valid_from_df(
+        balance_sheet,
+        ("Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"),
+    )
+    if cash is None:
+        cash = float(info.get("totalCash", 0) or 0)
+
+    statutory = 0.34 if ticker.upper().endswith(".SA") else 0.21
+    return compute_roic(
+        ebit=ebit,
+        tax_rate=tax_rate,
+        total_debt=total_debt,
+        equity=equity,
+        cash=cash,
+        statutory_tax_rate=statutory,
+    )
 
 
 def compute_magic_formula_inputs(
@@ -200,20 +355,30 @@ def compute_magic_formula_inputs(
     financials: Any,
     quarterly_financials: Any,
     balance_sheet: Any,
-) -> Dict[str, Optional[float]]:
+) -> Dict[str, Any]:
     """
     Computes Greenblatt Magic Formula raw input ratios:
       - ebit_ev: EBIT / Enterprise Value (%)
       - roc_gb: EBIT / (Working Capital + Net PPE) (%)
 
-    Returns dict with 'ebit_ev' and 'roc_gb'.
+    Returns dict with 'ebit_ev', 'roc_gb', 'fx_rate', 'fx_pair'.
     """
-    result: Dict[str, Optional[float]] = {"ebit_ev": None, "roc_gb": None}
+    result: Dict[str, Any] = {"ebit_ev": None, "roc_gb": None, "fx_rate": None, "fx_pair": None}
 
-    # 1. Currency mismatch guard (e.g. ADRs reporting in foreign currency while traded in USD)
+    # 1. Currency normalization
     fin_curr = info.get("financialCurrency")
     curr = info.get("currency")
-    currency_mismatch = bool(fin_curr and curr and str(fin_curr).upper() != str(curr).upper())
+    fx_rate = 1.0
+    fx_mismatch = False
+    if fin_curr and curr and str(fin_curr).upper() != str(curr).upper():
+        fx = get_fx_rate(fin_curr, curr)
+        if fx is not None and fx > 0:
+            fx_rate = fx
+            result["fx_rate"] = fx
+            result["fx_pair"] = f"{str(fin_curr).upper()}→{str(curr).upper()}"
+        else:
+            # FX rate unavailable — cannot safely normalize EBIT/EV
+            fx_mismatch = True
 
     # 2. Extract EBIT (TTM sum of 4 quarters or fallback to latest annual)
     ebit = None
@@ -243,8 +408,9 @@ def compute_magic_formula_inputs(
             cash = info.get("totalCash", 0) or 0
             ev = float(mcap) + float(debt) - float(cash)
 
-    if ev is not None and ev > 0 and not currency_mismatch:
-        result["ebit_ev"] = round((ebit / float(ev)) * 100, 2)
+    if not fx_mismatch and ev is not None and ev > 0:
+        ebit_trading = ebit * fx_rate
+        result["ebit_ev"] = round((ebit_trading / float(ev)) * 100, 2)
 
     # 4. Return on Capital (ROC) = EBIT / (NWC + Net PPE)
     nwc = None
@@ -355,14 +521,22 @@ class YFinanceProvider(MetricsProvider):
             # Resolve in-house / fallback PEG ratio
             resolve_peg(data, fin, info)
 
-            # Magic Formula inputs (EBIT/EV and Greenblatt ROC)
+            # Magic Formula inputs (EBIT/EV and Greenblatt ROC) + Real ROIC
             try:
                 qf = getattr(yf_ticker, "quarterly_financials", None)
+                roic_val = compute_stock_roic(ticker, data, info, fin, qf, bs)
+                if roic_val is not None:
+                    data["roic"] = roic_val
+
                 mf_inputs = compute_magic_formula_inputs(info, fin, qf, bs)
                 if mf_inputs.get("ebit_ev") is not None:
                     data["ebit_ev"] = mf_inputs["ebit_ev"]
                 if mf_inputs.get("roc_gb") is not None:
                     data["roc_gb"] = mf_inputs["roc_gb"]
+                if mf_inputs.get("fx_rate") is not None:
+                    data["fx_rate"] = mf_inputs["fx_rate"]
+                if mf_inputs.get("fx_pair") is not None:
+                    data["fx_pair"] = mf_inputs["fx_pair"]
             except Exception as e:
                 logger.warning("Magic Formula calculation failed for %s: %s", ticker, e)
 
@@ -393,10 +567,10 @@ class YFinanceProvider(MetricsProvider):
             if bv is not None:
                 data["vp_cota"] = float(bv)
 
-            # 52w range and 12M change from a CLEANED price series:
+            # 52w range, 12M change, and daily annualized volatility from a CLEANED price series:
             # Yahoo's B3 FII data often contains zero/corrupted ticks.
             try:
-                hist = yf_ticker.history(period="1y")
+                hist = yf_ticker.history(period="1y", auto_adjust=False)
                 closes = clean_price_series(hist["Close"]) if hist is not None and not hist.empty else None
                 if closes is not None and len(closes) >= 2:
                     data["min_52w"] = round(float(closes.min()), 2)
@@ -404,6 +578,17 @@ class YFinanceProvider(MetricsProvider):
                     first_close, last_close = float(closes.iloc[0]), float(closes.iloc[-1])
                     if first_close > 0:
                         data["val_12m"] = round(((last_close - first_close) / first_close) * 100, 2)
+                    # Daily total-return annualized volatility (%) for real Sharpe ratio
+                    if "Dividends" in hist.columns:
+                        aligned_divs = hist["Dividends"].reindex(closes.index).fillna(0.0).tolist()
+                    else:
+                        aligned_divs = None
+                    vol_1y = compute_annualized_volatility(
+                        [float(v) for v in closes.tolist()],
+                        daily_dividends=[float(d) for d in aligned_divs] if aligned_divs is not None else None,
+                    )
+                    if vol_1y is not None:
+                        data["volatility_1y"] = vol_1y
             except Exception as e:
                 logger.debug("Price history failed for %s: %s", ticker, e)
 

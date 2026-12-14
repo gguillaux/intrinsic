@@ -127,12 +127,27 @@ def test_compute_magic_formula_inputs_fallbacks_and_guards():
     assert res["ebit_ev"] == 10.0
     assert res["roc_gb"] == 12.5
 
-    # Currency mismatch guard (e.g. ADRs in ARS/USD)
+    from unittest.mock import patch
+
+    # Currency mismatch with successful FX conversion (e.g. USD financials, BRL trading)
+    info_fx = dict(info)
+    info_fx["financialCurrency"] = "USD"
+    info_fx["currency"] = "BRL"
+    with patch("app.providers.yfinance_provider.get_fx_rate", return_value=5.0):
+        res_fx = compute_magic_formula_inputs(info_fx, fin, qf, bs)
+        # EBIT 500 * 5.0 = 2500 BRL / EV 5000 BRL = 50.0%
+        assert res_fx["ebit_ev"] == 50.0
+        assert res_fx["fx_rate"] == 5.0
+        assert res_fx["fx_pair"] == "USD→BRL"
+        assert res_fx["roc_gb"] == 12.5
+
+    # Currency mismatch guard when FX rate lookup fails
     info_mismatch = dict(info)
-    info_mismatch["financialCurrency"] = "ARS"
-    res_mismatch = compute_magic_formula_inputs(info_mismatch, fin, qf, bs)
-    assert res_mismatch["ebit_ev"] is None  # guarded!
-    assert res_mismatch["roc_gb"] == 12.5   # dimensionless capital ratio still preserved
+    info_mismatch["financialCurrency"] = "XYZ"
+    with patch("app.providers.yfinance_provider.get_fx_rate", return_value=None):
+        res_mismatch = compute_magic_formula_inputs(info_mismatch, fin, qf, bs)
+        assert res_mismatch["ebit_ev"] is None  # guarded!
+        assert res_mismatch["roc_gb"] == 12.5   # dimensionless capital ratio still preserved
 
     # Bank/financials guard (no working capital / current assets)
     bs_bank = pd.DataFrame({"2024": [3000.0]}, index=["Net PPE"])
