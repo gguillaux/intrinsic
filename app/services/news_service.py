@@ -8,7 +8,9 @@ from ..config import REQUEST_TIMEOUT
 from ..database import db
 from ..models import IndexComposition, News
 from .news_classifier import classify_category, classify_instrument, extract_ticker_root
+from .news_enrichment import attach_metrics_context
 from .news_parser import learn_aliases, parse_headline
+from .reaction_service import attach_price_reactions
 
 logger = logging.getLogger(__name__)
 
@@ -91,32 +93,39 @@ def backfill_parsed_news(recheck_missing_assets: bool = False, limit: int = 5000
     return updated
 
 
+def get_watchlist_tickers(watch: Optional[str] = None, index: Optional[str] = None) -> List[str]:
+    """Returns full tickers from configured `watch` list + active `index` composition."""
+    tickers: List[str] = []
+    if watch:
+        for raw in watch.split(","):
+            t = raw.strip().upper()
+            if t:
+                tickers.append(t)
+    if index:
+        try:
+            for item in IndexComposition.select().where(IndexComposition.index_name == index.upper()):
+                if item.ticker:
+                    tickers.append(item.ticker.strip().upper())
+        except Exception as e:
+            logger.debug("Watchlist index lookup failed for %s: %s", index, e)
+    return tickers
+
+
 def get_watchlist_roots(watch: Optional[str] = None, index: Optional[str] = None) -> Set[str]:
     """
     Builds the set of 4-char B3 ticker roots in the user's watchlist:
     configured tickers (`watch`) + active index composition (`index`).
     """
-    roots: Set[str] = set()
-    if watch:
-        for raw in watch.split(","):
-            root = extract_ticker_root(raw)
-            if root:
-                roots.add(root)
-    if index:
-        try:
-            for item in IndexComposition.select().where(IndexComposition.index_name == index.upper()):
-                root = extract_ticker_root(item.ticker)
-                if root:
-                    roots.add(root)
-        except Exception as e:
-            logger.debug("Watchlist index lookup failed for %s: %s", index, e)
-    return roots
+    return {
+        root for root in (extract_ticker_root(t) for t in get_watchlist_tickers(watch, index)) if root
+    }
 
 
 def fetch_and_store_news(
     target_date_str: Optional[str] = None,
     watch: Optional[str] = None,
     index: Optional[str] = None,
+    include_reaction: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Fetches B3 Plantão de Notícias for a specific date, persists parsed/classified
@@ -196,7 +205,10 @@ def fetch_and_store_news(
     refreshed = _refresh_aliases()
     backfill_parsed_news(recheck_missing_assets=refreshed)
 
-    watchlist_roots = get_watchlist_roots(watch=watch, index=index)
+    watchlist_tickers = get_watchlist_tickers(watch=watch, index=index)
+    watchlist_roots = {
+        root for root in (extract_ticker_root(t) for t in watchlist_tickers) if root
+    }
     like_str = f"{endDateStr}%"
     rows = list(
         News.select()
@@ -210,4 +222,11 @@ def fetch_and_store_news(
             row.update(_enrich_title(row.get("title", "")))
         asset_root = extract_ticker_root(row.get("asset") or "")
         row["in_watchlist"] = bool(asset_root and asset_root in watchlist_roots)
+
+    attach_metrics_context(rows, watchlist_tickers=watchlist_tickers)
+    if include_reaction:
+        attach_price_reactions(rows, watchlist_tickers=watchlist_tickers)
+    else:
+        for row in rows:
+            row["reaction"] = None
     return rows

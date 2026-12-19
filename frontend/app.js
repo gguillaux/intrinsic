@@ -506,6 +506,37 @@ document.addEventListener('DOMContentLoaded', () => {
             item.parsedAsset = item.asset || asset;
             item.parsedHeadline = item.company || companyName;
             item.parsedType = item.news_type || actualNewsType;
+
+            // Metrics context summary + full tooltip
+            const m = item.metrics;
+            if (m && typeof m === 'object') {
+                const parts = [];
+                if (item.instrument === 'fii' || (m.ticker && m.ticker.includes('11'))) {
+                    if (m.p_vpa != null) parts.push(`P/VP ${Number(m.p_vpa).toFixed(2)}`);
+                } else if (m.pe != null) {
+                    parts.push(`P/E ${Number(m.pe).toFixed(1)}`);
+                } else if (m.p_vpa != null) {
+                    parts.push(`P/VP ${Number(m.p_vpa).toFixed(2)}`);
+                }
+                if (m.dividend_yield != null) parts.push(`DY ${Number(m.dividend_yield).toFixed(1)}%`);
+                if (m.final_rank != null) parts.push(`#${m.final_rank}`);
+                item.parsedContext = parts.length ? parts.join(' · ') : (m.price != null ? `R$ ${Number(m.price).toFixed(2)}` : '-');
+
+                const tip = [m.ticker || item.parsedAsset];
+                if (m.price != null) tip.push(`Price: R$ ${Number(m.price).toFixed(2)}`);
+                if (m.pe != null) tip.push(`P/E: ${Number(m.pe).toFixed(2)}`);
+                if (m.p_vpa != null) tip.push(`P/VP: ${Number(m.p_vpa).toFixed(2)}`);
+                if (m.dividend_yield != null) tip.push(`DY: ${Number(m.dividend_yield).toFixed(2)}%`);
+                if (m.roic != null) tip.push(`ROIC: ${Number(m.roic).toFixed(1)}%`);
+                if (m.final_rank != null) tip.push(`Rank: #${m.final_rank}`);
+                if (m.magic_rank != null) tip.push(`Magic: #${m.magic_rank}`);
+                item.contextTooltip = tip.join(' | ');
+            } else {
+                item.parsedContext = '-';
+                item.contextTooltip = '';
+            }
+
+            item.reactionPct = (item.reaction && item.reaction.pct != null) ? Number(item.reaction.pct) : null;
         });
     }
 
@@ -622,7 +653,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (config.type === 'stock') colspan = 17;
             else if (config.type === 'reit' && currentTab === 'br-fiis') colspan = 17;
             else if (config.type === 'reit') colspan = 6;
-            else if (config.type === 'news') colspan = 5;
+            else if (config.type === 'news') colspan = 7;
             tableBody.innerHTML = `<tr><td colspan="${colspan}" class="bad-metric" style="text-align: center;">Error fetching data: ${error.message}</td></tr>`;
             tableContainer.style.display = 'block';
         } finally {
@@ -1395,6 +1426,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 <th data-sort="parsedDate">Date${getIcon('parsedDate')}</th>
                 <th data-sort="parsedTime">Time${getIcon('parsedTime')}</th>
                 <th data-sort="parsedAsset">Asset${getIcon('parsedAsset')}</th>
+                <th data-sort="parsedContext">Context${getIcon('parsedContext')}</th>
+                <th data-sort="reactionPct">Reaction${getIcon('reactionPct')}</th>
                 <th data-sort="parsedHeadline">Headline${getIcon('parsedHeadline')}</th>
                 <th data-sort="parsedType">Type${getIcon('parsedType')}</th>
             `;
@@ -1403,6 +1436,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 <th>${getFilterInput('parsedDate')}</th>
                 <th>${getFilterInput('parsedTime')}</th>
                 <th>${getFilterInput('parsedAsset')}</th>
+                <th>${getFilterInput('parsedContext')}</th>
+                <th>${getFilterInput('reactionPct')}</th>
                 <th>${getFilterInput('parsedHeadline')}</th>
                 <th>${getFilterInput('parsedType')}</th>
             `;
@@ -1548,7 +1583,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!data || data.length === 0) {
             let cols = 17;
             if (type === 'reit' && currentTab !== 'br-fiis') cols = 6;
-            else if (type === 'news') cols = 5;
+            else if (type === 'news') cols = 7;
             tableBody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; color: var(--text-secondary)">NO DATA FOUND_</td></tr>`;
             return;
         }
@@ -1592,10 +1627,30 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? ` <span class="news-inst-tag">${escapeHTML(item.instrument.replace('_', '/').toUpperCase())}</span>`
                     : '';
                 const corrTag = item.is_correction ? ' <span class="news-inst-tag" title="Corrected filing">(C)</span>' : '';
+                const targetTab = (item.instrument === 'fii' || (item.metrics && item.metrics.ticker && item.metrics.ticker.includes('11')))
+                    ? 'br-fiis' : 'br-stocks';
+                const assetText = escapeHTML(item.parsedAsset || '-');
+                const assetHtml = (item.parsedAsset && item.parsedAsset !== '-')
+                    ? `<a href="#" class="news-asset-link" data-asset="${assetText}" data-target-tab="${targetTab}" title="Open ${assetText} in ${targetTab}">${assetText}</a>`
+                    : '-';
+
+                let reactionHtml = '-';
+                let reactionClass = '';
+                if (item.reactionPct != null) {
+                    const sign = item.reactionPct > 0 ? '+' : '';
+                    reactionClass = item.reactionPct > 0 ? 'good-metric' : (item.reactionPct < 0 ? 'bad-metric' : '');
+                    const liveBadge = item.reaction && item.reaction.is_live ? ' <span class="news-live-tag">LIVE</span>' : '';
+                    const rTip = item.reaction && item.reaction.ticker ? ` title="Raw price move for ${escapeHTML(item.reaction.ticker)}"` : '';
+                    reactionHtml = `<span${rTip}>${sign}${item.reactionPct.toFixed(2)}%</span>${liveBadge}`;
+                }
+
+                const ctxTip = item.contextTooltip ? ` title="${escapeHTML(item.contextTooltip)}"` : '';
                 return `<tr class="${item.in_watchlist ? 'news-watch' : ''}">
                     <td style="white-space:nowrap">${item.parsedDate || '-'}</td>
                     <td style="white-space:nowrap">${item.parsedTime || '-'}</td>
-                    <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${escapeHTML(item.parsedAsset || '-')}${instTag}</td>
+                    <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${assetHtml}${instTag}</td>
+                    <td class="news-context-cell" style="white-space:nowrap"${ctxTip}>${escapeHTML(item.parsedContext || '-')}</td>
+                    <td class="${reactionClass}" style="white-space:nowrap">${reactionHtml}</td>
                     <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}</td>
                     <td style="white-space:nowrap"><span class="news-cat-chip ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span> <span style="color:var(--accent)">${escapeHTML(item.parsedType || '-')}</span></td>
                 </tr>`;
@@ -1765,6 +1820,23 @@ document.addEventListener('DOMContentLoaded', () => {
 
         tableBody.innerHTML = rows;
         applyColumnOrderToBody();
+        if (type === 'news') {
+            tableBody.querySelectorAll('.news-asset-link').forEach(link => {
+                link.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const asset = link.dataset.asset;
+                    const targetTab = link.dataset.targetTab || 'br-stocks';
+                    navItems.forEach(n => {
+                        n.classList.toggle('active', n.dataset.tab === targetTab);
+                    });
+                    currentTab = targetTab;
+                    loadTabData(targetTab).then(() => {
+                        searchInput.value = asset;
+                        renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+                    });
+                });
+            });
+        }
     }
 
     // --- About App Page ---

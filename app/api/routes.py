@@ -148,8 +148,9 @@ async def get_news(
     date: Optional[str] = None,
     watch: Optional[str] = None,
     index: Optional[str] = None,
+    include_reaction: bool = True,
 ):
-    return fetch_and_store_news(date, watch=watch, index=index)
+    return fetch_and_store_news(date, watch=watch, index=index, include_reaction=include_reaction)
 
 class CacheConfigRequest(BaseModel):
     hours: int

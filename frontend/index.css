@@ -1115,3 +1115,25 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
 .news-cat-chip.cat-proventos { border-color: #f1c40f; color: #f7dc6f; }
 .news-cat-chip.cat-routine { border-color: var(--border); color: var(--text-secondary); }
 .news-cat-chip.cat-other { border-color: var(--border); color: var(--text-secondary); }
+
+/* --- Market News Feed: Context & Price Reaction --- */
+.news-asset-link {
+    color: var(--text-primary);
+    text-decoration: none;
+    font-weight: 600;
+}
+.news-asset-link:hover {
+    color: var(--accent, #ff9900);
+    text-decoration: underline;
+}
+.news-context-cell {
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+.news-live-tag {
+    font-size: 0.65rem;
+    padding: 0.05rem 0.28rem;
+    border: 1px solid var(--accent, #ff9900);
+    color: var(--accent, #ff9900);
+    margin-left: 0.25rem;
+}

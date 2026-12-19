@@ -100,5 +100,5 @@ def test_news_route_forwards_watch_and_index(mock_fetch):
     client = TestClient(app)
     resp = client.get("/api/news?date=2026-12-17&watch=DIRR3.SA&index=IBOV")
     assert resp.status_code == 200
-    mock_fetch.assert_called_once_with("2026-12-17", watch="DIRR3.SA", index="IBOV")
+    mock_fetch.assert_called_once_with("2026-12-17", watch="DIRR3.SA", index="IBOV", include_reaction=True)
     assert resp.json()[0]["in_watchlist"] is True
