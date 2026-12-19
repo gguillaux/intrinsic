@@ -28,63 +28,38 @@ from ..services.news_service import (
 )
 from ..services.proventos_service import get_proventos_calendar
 from ..services.sec_news_service import fetch_and_store_sec_news
+from ..services.valuation_service import evaluate_ticker
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# --- NEW Clean Architecture Endpoint ---
+# --- Real Intrinsic Valuation Endpoint ---
 @router.get("/valuation/{ticker}")
-async def get_valuation(ticker: str, sector: str = "Industrial"):
+def get_valuation(
+    ticker: str,
+    model: str = "auto",
+    wacc: Optional[float] = None,
+    growth: Optional[float] = None,
+    terminal_g: Optional[float] = None,
+):
     """
-    Evaluates the intrinsic value of a given ticker using the appropriate 
-    data provider (US vs BR) and strategy (DCF vs DDM).
+    Evaluates the intrinsic value of any BR (.SA) or US ticker using real
+    yfinance financials, live BCB macro rates, and auto-selected valuation
+    strategy (Two-Stage FCFF DCF, Justified P/B for banks, or Gordon DDM for FIIs/REITs).
     """
     try:
-        ticker = ticker.upper()
-        
-        # 1. Instantiate Providers
-        fund_provider = DataProviderFactory.get_fundamentals_provider(ticker)
-        price_provider = DataProviderFactory.get_pricing_provider()
-        
-        # 2. Fetch Data
-        pricing_data = price_provider.fetch_realtime_pricing(ticker)
-        statements = fund_provider.fetch_fundamentals(ticker)
-        
-        if not statements:
-            raise HTTPException(status_code=404, detail="No financial statements found.")
-            
-        latest_statement = statements[-1]
-            
-        # 3. Assemble Domain Entity
-        stock = Stock(
+        return evaluate_ticker(
             ticker=ticker,
-            exchange="B3" if ticker.endswith(".SA") else "US",
-            sector=sector,
-            current_price=pricing_data.get('current_price', 0.0),
-            beta=pricing_data.get('beta', 1.0),
-            market_cap=pricing_data.get('market_cap', 0.0),
-            historical_statements=statements
+            model=model,
+            wacc_override=wacc,
+            growth_override=growth,
+            terminal_g_override=terminal_g,
         )
-        
-        # 4. Solvency Diagnostics
-        z_score = CalculateZScoreUseCase.execute(latest_statement, stock.market_cap)
-        roic = ROICCalculator.execute(latest_statement)
-        is_distressed = z_score < 1.8 if z_score > 0 else False
-        
-        # 5. Execute Valuation Strategy
-        strategy = ValuationEngineFactory.get_strategy(stock.sector, stock.exchange)
-        result = strategy.calculate_intrinsic_value(stock)
-        
-        # Enrich result with diagnostics
-        result.z_score = z_score
-        result.roic_3yr_avg = roic
-        result.is_distressed = is_distressed
-        
-        return result.model_dump()
-        
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
-        logger.error(f"Valuation failed for {ticker}: {e}")
+        logger.error("Valuation failed for %s: %s", ticker, e)
         raise HTTPException(status_code=500, detail=str(e))
 
 # --- LEGACY Endpoints for Frontend Table Views ---

@@ -233,6 +233,28 @@
         </div>
     </div>
 
+    <!-- Intrinsic Valuation Panel Modal -->
+    <div id="valuation-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 id="val-modal-title" style="margin: 0; font-size: 1.15rem;">📐 Intrinsic Valuation</h2>
+                    <div id="val-modal-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;"></div>
+                </div>
+                <div style="display: flex; gap: 0.4rem; align-items: center;">
+                    <select id="val-model-select" class="index-select" style="font-size: 0.78rem; padding: 0.25rem 0.45rem; background: var(--bg-surface-hover); color: var(--text-primary); border: 1px solid var(--border);">
+                        <option value="auto">Model: Auto</option>
+                        <option value="dcf">Two-Stage DCF</option>
+                        <option value="justified_pb">Justified P/B (Banks)</option>
+                        <option value="ddm">Gordon DDM (FIIs/REITs)</option>
+                    </select>
+                    <button type="button" id="val-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div id="val-modal-body" class="proventos-modal-body"></div>
+        </div>
+    </div>
+
     <!-- Proventos Calendar Modal -->
     <div id="proventos-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
         <div class="proventos-modal-card">

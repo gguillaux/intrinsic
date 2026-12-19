@@ -1299,3 +1299,91 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     align-items: center;
     gap: 0.25rem;
 }
+
+/* --- Intrinsic Valuation Modal & Sensitivity Heatmap --- */
+.ext-link-val {
+    background: transparent;
+    border: none;
+    padding: 0 2px;
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+}
+.valuation-modal-card {
+    width: min(820px, 95vw);
+}
+.val-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 0.55rem;
+    margin-top: 0.5rem;
+}
+.val-kpi-card {
+    border: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+    padding: 0.6rem 0.75rem;
+}
+.val-kpi-card.val-kpi-base {
+    border-color: var(--accent, #ff9900);
+}
+.val-kpi-label {
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    text-transform: uppercase;
+}
+.val-kpi-val {
+    font-size: 1.05rem;
+    font-weight: 700;
+    margin-top: 0.2rem;
+}
+.val-crosschecks {
+    display: flex;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+    margin-top: 0.75rem;
+    padding-bottom: 0.65rem;
+    border-bottom: 1px solid var(--border);
+}
+.val-warning-box {
+    margin-top: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8rem;
+    border: 1px solid #f1c40f;
+    color: #f7dc6f;
+    background: rgba(241, 196, 15, 0.08);
+}
+.val-assumptions-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-top: 0.75rem;
+    align-items: flex-end;
+}
+.val-assumptions-bar label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+}
+.val-assumptions-bar input {
+    width: 110px;
+    padding: 0.35rem 0.45rem;
+    background: var(--bg-surface-hover);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-family: inherit;
+}
+.val-sens-table td, .val-sens-table th {
+    text-align: center;
+}
+.val-cell-good {
+    color: #00ff9f;
+    background: rgba(0, 255, 159, 0.08);
+}
+.val-cell-bad {
+    color: #ff7b7b;
+    background: rgba(255, 85, 85, 0.08);
+}
