@@ -2,8 +2,12 @@
 Raw % price reaction calculation for Market News filings.
 
 Computes the stock/FII price move from the close before a filing to the next
-trading day's close (or current price for same-day filings). Uses a 1-hour
-in-memory cache per ticker and a single batched `yf.download` call per request.
+trading day's close (or current price for same-day filings).
+
+Supports ANY historical date by fetching a tight [min_date - 7d, max_date + 7d]
+window in a single batched `yf.download` call (cached 1h in memory). When an
+uncached stock's share class isn't known, fetches both `<ROOT>4.SA` and
+`<ROOT>3.SA` and selects the more liquid one by trading volume.
 """
 import datetime
 import logging
@@ -18,9 +22,10 @@ from .news_classifier import extract_ticker_root
 logger = logging.getLogger(__name__)
 
 MARKET_CLOSE_HOUR = 17  # B3 regular session close (BRT)
-MAX_REACTION_AGE_DAYS = 30
+_WINDOW_PAD_DAYS = 7
 _CACHE_TTL_SECONDS = 3600.0
-_PRICE_CACHE: Dict[str, Tuple[Dict[datetime.date, float], float]] = {}
+# Cache key: (ticker, start_iso, end_iso) -> ((closes_by_date, avg_volume), timestamp)
+_PRICE_CACHE: Dict[Tuple[str, str, str], Tuple[Tuple[Dict[datetime.date, float], float], float]] = {}
 _CACHE_LOCK = threading.Lock()
 
 
@@ -89,35 +94,75 @@ def compute_price_reaction(
     return None
 
 
-def _resolve_sa_ticker(row: Dict[str, Any], watch_by_root: Dict[str, str]) -> Optional[str]:
-    """Resolves a Yahoo Finance `.SA` ticker for a news row (skips BDR/ETF/CRI)."""
+def _resolve_candidate_tickers(row: Dict[str, Any], watch_by_root: Dict[str, str]) -> List[str]:
+    """
+    Returns ordered candidate `.SA` tickers for a news row (skips BDR/ETF/CRI).
+    If the exact share class is known (cache or watchlist), returns `[ticker]`.
+    Otherwise for stocks returns `[<ROOT>4.SA, <ROOT>3.SA]` so the more liquid
+    share class is chosen automatically.
+    """
     if row.get("instrument") in ("bdr", "etf", "cri_cra"):
-        return None
+        return []
     metrics = row.get("metrics")
     if isinstance(metrics, dict) and metrics.get("ticker"):
         t = str(metrics["ticker"]).upper()
-        return t if t.endswith(".SA") else f"{t}.SA"
+        return [t if t.endswith(".SA") else f"{t}.SA"]
 
     root = extract_ticker_root(row.get("asset") or "")
     if not root or len(root) != 4:
-        return None
+        return []
     if root in watch_by_root:
         t = watch_by_root[root]
-        return t if t.endswith(".SA") else f"{t}.SA"
+        return [t if t.endswith(".SA") else f"{t}.SA"]
     if row.get("instrument") == "fii":
-        return f"{root}11.SA"
-    return f"{root}3.SA"
+        return [f"{root}11.SA"]
+    return [f"{root}4.SA", f"{root}3.SA"]
 
 
-def _fetch_closes_batch(tickers: List[str]) -> Dict[str, Dict[datetime.date, float]]:
-    """Fetches 1 month of daily closes for uncached tickers in one yfinance batch."""
+def _extract_series_and_volume(df: Any, tickers: List[str]) -> Dict[str, Tuple[Dict[datetime.date, float], float]]:
+    fetched: Dict[str, Tuple[Dict[datetime.date, float], float]] = {t: ({}, 0.0) for t in tickers}
+    if df is None or df.empty:
+        return fetched
+    try:
+        close_df = df["Close"] if "Close" in df else df
+        vol_df = df["Volume"] if "Volume" in df else None
+
+        if len(tickers) == 1 and not hasattr(close_df, "columns"):
+            t = tickers[0]
+            closes = {idx.date(): float(val) for idx, val in close_df.dropna().items() if float(val) > 0}
+            avg_vol = float(vol_df.dropna().mean()) if (vol_df is not None and not vol_df.dropna().empty) else 0.0
+            fetched[t] = (closes, avg_vol)
+        elif hasattr(close_df, "columns"):
+            for t in tickers:
+                if t in close_df.columns:
+                    closes = {idx.date(): float(val) for idx, val in close_df[t].dropna().items() if float(val) > 0}
+                    avg_vol = 0.0
+                    if vol_df is not None and hasattr(vol_df, "columns") and t in vol_df.columns:
+                        vs = vol_df[t].dropna()
+                        if not vs.empty:
+                            avg_vol = float(vs.mean())
+                    fetched[t] = (closes, avg_vol)
+    except Exception as e:
+        logger.debug("Failed to parse reaction download frame: %s", e)
+    return fetched
+
+
+def _fetch_closes_batch(
+    tickers: List[str],
+    start_date: datetime.date,
+    end_date: datetime.date,
+) -> Dict[str, Tuple[Dict[datetime.date, float], float]]:
+    """Fetches daily closes + average volume for `[start_date, end_date]` in one batch."""
     now = time.time()
-    result: Dict[str, Dict[datetime.date, float]] = {}
+    start_iso = start_date.isoformat()
+    end_iso = end_date.isoformat()
+    result: Dict[str, Tuple[Dict[datetime.date, float], float]] = {}
     to_fetch: List[str] = []
 
     with _CACHE_LOCK:
         for t in tickers:
-            cached = _PRICE_CACHE.get(t)
+            key = (t, start_iso, end_iso)
+            cached = _PRICE_CACHE.get(key)
             if cached and (now - cached[1]) < _CACHE_TTL_SECONDS:
                 result[t] = cached[0]
             else:
@@ -129,7 +174,8 @@ def _fetch_closes_batch(tickers: List[str]) -> Dict[str, Dict[datetime.date, flo
     try:
         df = yf.download(
             to_fetch,
-            period="1mo",
+            start=start_iso,
+            end=end_iso,
             progress=False,
             auto_adjust=False,
             threads=True,
@@ -138,26 +184,11 @@ def _fetch_closes_batch(tickers: List[str]) -> Dict[str, Dict[datetime.date, flo
         logger.warning("Batched reaction price download failed: %s", e)
         return result
 
-    fetched: Dict[str, Dict[datetime.date, float]] = {t: {} for t in to_fetch}
-    if df is not None and not df.empty:
-        try:
-            close_df = df["Close"] if "Close" in df else df
-            if len(to_fetch) == 1 and not hasattr(close_df, "columns"):
-                t = to_fetch[0]
-                for idx, val in close_df.dropna().items():
-                    fetched[t][idx.date()] = float(val)
-            elif hasattr(close_df, "columns"):
-                for t in to_fetch:
-                    if t in close_df.columns:
-                        for idx, val in close_df[t].dropna().items():
-                            fetched[t][idx.date()] = float(val)
-        except Exception as e:
-            logger.debug("Failed to parse reaction download frame: %s", e)
-
+    fetched = _extract_series_and_volume(df, to_fetch)
     with _CACHE_LOCK:
-        for t, series in fetched.items():
-            _PRICE_CACHE[t] = (series, now)
-            result[t] = series
+        for t, entry in fetched.items():
+            _PRICE_CACHE[(t, start_iso, end_iso)] = (entry, now)
+            result[t] = entry
 
     return result
 
@@ -168,7 +199,6 @@ def attach_price_reactions(
     fetch_fn=_fetch_closes_batch,
 ) -> None:
     """In-place attaches `reaction` ({pct, is_live, ticker} or None) to each news row."""
-    today = datetime.date.today()
     watch_by_root: Dict[str, str] = {}
     for raw in watchlist_tickers or []:
         t = raw.strip().upper()
@@ -176,33 +206,58 @@ def attach_price_reactions(
         if r and r not in watch_by_root:
             watch_by_root[r] = t
 
-    row_tickers: List[Optional[str]] = []
+    row_candidates: List[List[str]] = []
     unique_tickers: Set[str] = set()
+    pub_dates: List[datetime.date] = []
+
     for row in rows:
         pub_dt = _parse_published_dt(row.get("published_at"))
-        if pub_dt is None or (today - pub_dt.date()).days > MAX_REACTION_AGE_DAYS:
-            row_tickers.append(None)
-            continue
-        t = _resolve_sa_ticker(row, watch_by_root)
-        row_tickers.append(t)
-        if t:
-            unique_tickers.add(t)
+        cands = _resolve_candidate_tickers(row, watch_by_root) if pub_dt is not None else []
+        row_candidates.append(cands)
+        if cands and pub_dt is not None:
+            pub_dates.append(pub_dt.date())
+            unique_tickers.update(cands)
 
-    closes_map = fetch_fn(sorted(unique_tickers)) if unique_tickers else {}
+    if not unique_tickers or not pub_dates:
+        for row in rows:
+            row["reaction"] = None
+        return
 
-    for row, ticker in zip(rows, row_tickers):
-        if not ticker:
+    today = datetime.date.today()
+    start_date = min(pub_dates) - datetime.timedelta(days=_WINDOW_PAD_DAYS)
+    end_date = min(max(pub_dates) + datetime.timedelta(days=_WINDOW_PAD_DAYS), today + datetime.timedelta(days=1))
+
+    batch_data = fetch_fn(sorted(unique_tickers), start_date, end_date)
+
+    for row, cands in zip(rows, row_candidates):
+        if not cands:
             row["reaction"] = None
             continue
         metrics = row.get("metrics") or {}
-        reaction = compute_price_reaction(
-            closes_map.get(ticker, {}),
-            row.get("published_at"),
-            current_price=metrics.get("price"),
-        )
-        if reaction is not None:
-            reaction["ticker"] = ticker
-        row["reaction"] = reaction
+        best_ticker: Optional[str] = None
+        best_reaction: Optional[Dict[str, Any]] = None
+        best_vol = -1.0
+
+        for ticker in cands:
+            entry = batch_data.get(ticker)
+            if not entry:
+                continue
+            closes, avg_vol = entry if isinstance(entry, tuple) else (entry, 0.0)
+            reaction = compute_price_reaction(
+                closes,
+                row.get("published_at"),
+                current_price=metrics.get("price"),
+            )
+            if reaction is not None and avg_vol > best_vol:
+                best_vol = avg_vol
+                best_ticker = ticker
+                best_reaction = reaction
+
+        if best_reaction is not None and best_ticker is not None:
+            best_reaction["ticker"] = best_ticker
+            row["reaction"] = best_reaction
+        else:
+            row["reaction"] = None
 
 
 def reset_reaction_cache() -> None:

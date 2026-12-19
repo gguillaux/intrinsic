@@ -23,6 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const newsTypeFilter = document.getElementById('news-type-filter');
     const newsControlsBar = document.getElementById('news-controls-bar');
     const newsWatchToggle = document.getElementById('news-watch-toggle');
+    const newsEnrichBtn = document.getElementById('news-enrich-btn');
     let newsWatchOnly = localStorage.getItem('news_watch_only') === 'true';
     const activeNewsCategories = new Set(['material', 'proventos', 'routine', 'other']);
     const themeToggleBtn = document.getElementById('theme-toggle-btn');
@@ -198,6 +199,44 @@ document.addEventListener('DOMContentLoaded', () => {
                 localStorage.setItem('news_watch_only', String(newsWatchOnly));
                 newsWatchToggle.classList.toggle('active', newsWatchOnly);
                 renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+            });
+        }
+
+        if (newsEnrichBtn) {
+            newsEnrichBtn.addEventListener('click', async () => {
+                if (currentTab !== 'market-news') return;
+                const visible = getFilteredData();
+                const tickers = [];
+                const seen = new Set();
+                for (const item of visible) {
+                    if (item.metrics) continue;
+                    if (item.instrument && !['stock', 'fii'].includes(item.instrument)) continue;
+                    let t = item.reaction && item.reaction.ticker ? item.reaction.ticker : null;
+                    if (!t && item.parsedAsset && item.parsedAsset !== '-') {
+                        t = item.instrument === 'fii' ? `${item.parsedAsset}11.SA` : `${item.parsedAsset}3.SA`;
+                    }
+                    if (t && !seen.has(t)) {
+                        seen.add(t);
+                        tickers.push(t);
+                    }
+                }
+                if (tickers.length === 0) return;
+                const origLabel = newsEnrichBtn.textContent;
+                newsEnrichBtn.disabled = true;
+                newsEnrichBtn.textContent = `⏳ Fetching (${Math.min(tickers.length, 25)})...`;
+                try {
+                    await fetch(`${API_BASE}/news/enrich`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ tickers: tickers.slice(0, 25) }),
+                    });
+                    await loadTabData('market-news');
+                } catch (e) {
+                    console.error('News context enrich failed:', e);
+                } finally {
+                    newsEnrichBtn.disabled = false;
+                    newsEnrichBtn.textContent = origLabel;
+                }
             });
         }
 

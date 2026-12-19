@@ -152,6 +152,37 @@ async def get_news(
 ):
     return fetch_and_store_news(date, watch=watch, index=index, include_reaction=include_reaction)
 
+
+class NewsEnrichRequest(BaseModel):
+    tickers: List[str]
+
+
+@router.post("/news/enrich")
+def enrich_news_tickers(req: NewsEnrichRequest):
+    """On-demand fetches and caches fundamentals for uncached tickers shown in the News tab."""
+    cleaned = []
+    seen = set()
+    for raw in req.tickers:
+        t = raw.strip().upper()
+        if not t:
+            continue
+        if not t.endswith(".SA"):
+            t = f"{t}.SA"
+        if t not in seen:
+            seen.add(t)
+            cleaned.append(t)
+    cleaned = cleaned[:25]
+
+    fiis = [t for t in cleaned if t[:-3].endswith("11")]
+    stocks = [t for t in cleaned if not t[:-3].endswith("11")]
+
+    if stocks:
+        fetch_many_stocks(stocks, is_us_reit=False, fetch_fn=fetch_stock_metrics)
+    if fiis:
+        fetch_many_reits(fiis, fetch_fn=fetch_reit_metrics)
+
+    return {"status": "ok", "fetched": len(cleaned), "tickers": cleaned}
+
 class CacheConfigRequest(BaseModel):
     hours: int
 

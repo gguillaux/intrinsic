@@ -131,8 +131,8 @@ class TestPriceReaction:
         d_prev = today - datetime.timedelta(days=2)
         d_curr = today - datetime.timedelta(days=1)
 
-        def fake_fetch(tickers):
-            return {t: {d_prev: 10.0, d_curr: 10.5} for t in tickers}
+        def fake_fetch(tickers, start_date, end_date):
+            return {t: ({d_prev: 10.0, d_curr: 10.5}, 1_000_000.0) for t in tickers}
 
         rows = [
             {
@@ -151,3 +151,48 @@ class TestPriceReaction:
         attach_price_reactions(rows, fetch_fn=fake_fetch)
         assert rows[0]["reaction"] == {"pct": 5.0, "is_live": False, "ticker": "DIRR3.SA"}
         assert rows[1]["reaction"] is None
+
+    def test_historical_date_and_liquid_share_class_fallback(self):
+        # Filing from 6 months ago; uncached BMEB tries both BMEB4.SA and BMEB3.SA
+        d_thu = datetime.date(2026, 6, 11)
+        d_fri = datetime.date(2026, 6, 12)
+        seen_window = {}
+
+        def fake_fetch(tickers, start_date, end_date):
+            seen_window["tickers"] = tickers
+            seen_window["start"] = start_date
+            seen_window["end"] = end_date
+            return {
+                "BMEB3.SA": ({d_thu: 20.0, d_fri: 20.0}, 500.0),      # illiquid flat ON
+                "BMEB4.SA": ({d_thu: 22.0, d_fri: 23.1}, 250_000.0),  # liquid PN (+5%)
+            }
+
+        rows = [
+            {
+                "asset": "BMEB",
+                "instrument": "stock",
+                "published_at": datetime.datetime(2026, 6, 11, 19, 30),
+                "metrics": None,
+            }
+        ]
+        attach_price_reactions(rows, fetch_fn=fake_fetch)
+        assert set(seen_window["tickers"]) == {"BMEB3.SA", "BMEB4.SA"}
+        assert seen_window["start"] == datetime.date(2026, 6, 4)
+        assert rows[0]["reaction"] == {"pct": 5.0, "is_live": False, "ticker": "BMEB4.SA"}
+
+
+def test_news_enrich_endpoint_splits_stocks_and_fiis():
+    from unittest.mock import patch
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    with patch("app.api.routes.fetch_many_stocks") as mock_stocks, patch(
+        "app.api.routes.fetch_many_reits"
+    ) as mock_fiis:
+        resp = client.post("/api/news/enrich", json={"tickers": ["BMEB4.SA", "HGLG11", "bmeb4.sa"]})
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["fetched"] == 2
+        assert mock_stocks.call_args[0][0] == ["BMEB4.SA"]
+        assert mock_fiis.call_args[0][0] == ["HGLG11.SA"]
