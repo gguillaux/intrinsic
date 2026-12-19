@@ -91,6 +91,10 @@ def parse_headline(title: str) -> Dict[str, Optional[str]]:
         rest = parts[1] if len(parts) > 1 else ""
 
     rest = rest.lstrip("- ").strip()
+    # Drop a leading CNPJ (e.g. "62.236.181/0001-07 - Fato Relevante")
+    rest = re.sub(r"^\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\s*-?\s*", "", rest).strip()
+    if not m:
+        company = re.sub(r"\s*\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\s*$", "", company).strip()
     # Drop "(C)" correction markers and trailing dates from the type
     rest = re.sub(r"\(\s*C\s*\)\s*$", "", rest).strip()
     news_type = _DATE_TAIL_RE.sub("", rest).strip(" -") or None

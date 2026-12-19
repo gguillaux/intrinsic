@@ -28,7 +28,7 @@ BACKEND_PID=$!
 # Start Frontend
 echo "Starting Frontend (python http.server) on port 3000..."
 cd frontend
-python3 -m http.server 3000 &
+python3 ../scripts/serve_frontend.py 3000 &
 FRONTEND_PID=$!
 
 echo ""
