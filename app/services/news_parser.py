@@ -95,7 +95,8 @@ def parse_headline(title: str) -> Dict[str, Optional[str]]:
     rest = re.sub(r"^\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\s*-?\s*", "", rest).strip()
     if not m:
         company = re.sub(r"\s*\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\s*$", "", company).strip()
-    # Drop "(C)" correction markers and trailing dates from the type
+    # Detect and drop "(C)" correction markers and trailing dates from the type
+    is_correction = bool(re.search(r"\(\s*C\s*\)\s*$", rest))
     rest = re.sub(r"\(\s*C\s*\)\s*$", "", rest).strip()
     news_type = _DATE_TAIL_RE.sub("", rest).strip(" -") or None
 
@@ -110,6 +111,7 @@ def parse_headline(title: str) -> Dict[str, Optional[str]]:
         "company": company or None,
         "news_type": news_type,
         "asset_source": source,
+        "is_correction": is_correction,
     }
 
 

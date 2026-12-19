@@ -1,19 +1,126 @@
-import logging
-import requests
 import datetime
-import json
-from ..models import News
-from .news_parser import learn_aliases, parse_headline
+import logging
+from typing import Any, Dict, List, Optional, Set
+
+import requests
+
 from ..config import REQUEST_TIMEOUT
-from typing import Optional
+from ..database import db
+from ..models import IndexComposition, News
+from .news_classifier import classify_category, classify_instrument, extract_ticker_root
+from .news_parser import learn_aliases, parse_headline
 
 logger = logging.getLogger(__name__)
 
-def fetch_and_store_news(target_date_str: Optional[str] = None):
+_alias_count = -1
+
+
+def _enrich_title(title: str) -> Dict[str, Any]:
+    """Parses and classifies a B3 headline into DB-ready metadata fields."""
+    parsed = parse_headline(title)
+    category = classify_category(parsed.get("news_type"), title)
+    instrument = classify_instrument(parsed.get("asset"), title)
+    return {
+        "asset": parsed.get("asset"),
+        "segment": parsed.get("segment"),
+        "company": parsed.get("company"),
+        "news_type": parsed.get("news_type"),
+        "category": category,
+        "instrument": instrument,
+        "is_correction": bool(parsed.get("is_correction")),
+        "asset_source": parsed.get("asset_source"),
+    }
+
+
+def _refresh_aliases() -> bool:
+    """Re-learns name->ticker aliases from stored headlines when new rows exist.
+    Returns True if the alias table was refreshed.
     """
-    Fetches the news from B3 for a specific date and stores them.
-    If no date is provided, defaults to today.
-    target_date_str format: 'YYYY-MM-DD'
+    global _alias_count
+    try:
+        count = News.select().count()
+        if count != _alias_count:
+            learn_aliases(r.title for r in News.select(News.title).iterator())
+            _alias_count = count
+            return True
+    except Exception as e:
+        logger.warning("Alias refresh failed: %s", e)
+    return False
+
+
+def backfill_parsed_news(recheck_missing_assets: bool = False, limit: int = 5000) -> int:
+    """Populates persisted parsed columns in fast batches for legacy rows missing them."""
+    updated = 0
+    try:
+        condition = News.category.is_null(True)
+        if recheck_missing_assets:
+            condition = condition | News.asset.is_null(True)
+        pending = list(
+            News.select(News.id, News.title, News.asset, News.category)
+            .where(condition)
+            .order_by(News.published_at.desc())
+            .limit(limit)
+        )
+        if not pending:
+            return 0
+        params = []
+        for row in pending:
+            meta = _enrich_title(row.title)
+            if row.category is None or (row.asset is None and meta["asset"] is not None):
+                params.append((
+                    meta["asset"],
+                    meta["segment"],
+                    meta["company"],
+                    meta["news_type"],
+                    meta["category"],
+                    meta["instrument"],
+                    1 if meta["is_correction"] else 0,
+                    row.id,
+                ))
+        if params:
+            with db.atomic():
+                db.connection().executemany(
+                    "UPDATE news SET asset=?, segment=?, company=?, news_type=?, "
+                    "category=?, instrument=?, is_correction=? WHERE id=?",
+                    params,
+                )
+            updated = len(params)
+            logger.info("Backfilled parsed metadata for %d news rows", updated)
+    except Exception as e:
+        logger.warning("News backfill skipped: %s", e)
+    return updated
+
+
+def get_watchlist_roots(watch: Optional[str] = None, index: Optional[str] = None) -> Set[str]:
+    """
+    Builds the set of 4-char B3 ticker roots in the user's watchlist:
+    configured tickers (`watch`) + active index composition (`index`).
+    """
+    roots: Set[str] = set()
+    if watch:
+        for raw in watch.split(","):
+            root = extract_ticker_root(raw)
+            if root:
+                roots.add(root)
+    if index:
+        try:
+            for item in IndexComposition.select().where(IndexComposition.index_name == index.upper()):
+                root = extract_ticker_root(item.ticker)
+                if root:
+                    roots.add(root)
+        except Exception as e:
+            logger.debug("Watchlist index lookup failed for %s: %s", index, e)
+    return roots
+
+
+def fetch_and_store_news(
+    target_date_str: Optional[str] = None,
+    watch: Optional[str] = None,
+    index: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Fetches B3 Plantão de Notícias for a specific date, persists parsed/classified
+    fields, and returns enriched rows with `in_watchlist` flag.
     """
     try:
         if target_date_str:
@@ -22,18 +129,28 @@ def fetch_and_store_news(target_date_str: Optional[str] = None):
             target_date = datetime.date.today()
     except ValueError:
         target_date = datetime.date.today()
-        
-    start_date = target_date - datetime.timedelta(days=3) # small window around the date
-    endDateStr = target_date.strftime('%Y-%m-%d')
-    startDateStr = start_date.strftime('%Y-%m-%d')
-    
-    url = f"https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/ListarTitulosNoticias?agencia=18&palavra=&dataInicial={startDateStr}&dataFinal={endDateStr}"
-    
+
+    start_date = target_date - datetime.timedelta(days=3)
+    endDateStr = target_date.strftime("%Y-%m-%d")
+    startDateStr = start_date.strftime("%Y-%m-%d")
+
+    url = (
+        "https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/ListarTitulosNoticias"
+        f"?agencia=18&palavra=&dataInicial={startDateStr}&dataFinal={endDateStr}"
+    )
+
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
         response = requests.get(url, headers=headers, timeout=REQUEST_TIMEOUT)
         if response.status_code == 200:
             data = response.json()
+            new_titles = [
+                item.get("NwsMsg", {}).get("headline", "")
+                for item in data
+                if "headline" in item.get("NwsMsg", {})
+            ]
+            learn_aliases(new_titles)
+
             new_count = 0
             for item in data:
                 msg = item.get("NwsMsg", {})
@@ -42,45 +159,55 @@ def fetch_and_store_news(target_date_str: Optional[str] = None):
                     title = msg["headline"]
                     dt = msg.get("dateTime", "")
                     date_param = dt[:10] if dt else endDateStr
-                    full_link = f"https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/Detail?idNoticia={id_noticia}&agencia=18&dataNoticia={date_param}"
-                    
+                    full_link = (
+                        "https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/Detail"
+                        f"?idNoticia={id_noticia}&agencia=18&dataNoticia={date_param}"
+                    )
+
                     if not News.select().where(News.link == full_link).exists():
                         try:
-                            pub_dt = datetime.datetime.strptime(dt, "%Y-%m-%d %H:%M:%S") if dt else datetime.datetime.now()
+                            pub_dt = (
+                                datetime.datetime.strptime(dt, "%Y-%m-%d %H:%M:%S")
+                                if dt
+                                else datetime.datetime.now()
+                            )
                         except ValueError:
                             pub_dt = datetime.datetime.now()
-                            
+
+                        meta = _enrich_title(title)
                         News.create(
                             title=title,
                             link=full_link,
                             published_at=pub_dt,
-                            source="B3"
+                            source="B3",
+                            asset=meta["asset"],
+                            segment=meta["segment"],
+                            company=meta["company"],
+                            news_type=meta["news_type"],
+                            category=meta["category"],
+                            instrument=meta["instrument"],
+                            is_correction=meta["is_correction"],
                         )
                         new_count += 1
             logger.info("Stored %d new news items for %s", new_count, endDateStr)
     except Exception as e:
         logger.error("Failed to fetch news: %s", e)
 
-    # Return fetched news from DB around the requested date
-    # In SQLite DateTimeField strings are formatted nicely, we can use simple string matching
+    refreshed = _refresh_aliases()
+    backfill_parsed_news(recheck_missing_assets=refreshed)
+
+    watchlist_roots = get_watchlist_roots(watch=watch, index=index)
     like_str = f"{endDateStr}%"
-    _refresh_aliases()
-    rows = list(News.select().where(News.published_at ** like_str).order_by(News.published_at.desc()).limit(50).dicts())
+    rows = list(
+        News.select()
+        .where(News.published_at ** like_str)
+        .order_by(News.published_at.desc())
+        .limit(50)
+        .dicts()
+    )
     for row in rows:
-        row.update(parse_headline(row.get("title", "")))
+        if row.get("category") is None:
+            row.update(_enrich_title(row.get("title", "")))
+        asset_root = extract_ticker_root(row.get("asset") or "")
+        row["in_watchlist"] = bool(asset_root and asset_root in watchlist_roots)
     return rows
-
-
-_alias_count = -1
-
-
-def _refresh_aliases() -> None:
-    """Re-learns name->ticker aliases from stored headlines only when new rows exist."""
-    global _alias_count
-    try:
-        count = News.select().count()
-        if count != _alias_count:
-            learn_aliases(r.title for r in News.select(News.title).iterator())
-            _alias_count = count
-    except Exception as e:
-        logger.warning("Alias refresh failed: %s", e)

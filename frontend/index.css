@@ -1064,3 +1064,54 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
 #valuation-table thead th.col-dragging { opacity: 0.4; cursor: grabbing; }
 #valuation-table thead th.col-drop-before { box-shadow: inset 3px 0 0 var(--accent, #00ff9f); }
 #valuation-table thead th.col-drop-after { box-shadow: inset -3px 0 0 var(--accent, #00ff9f); }
+
+/* --- Market News Feed: Watchlist & Materiality --- */
+.news-controls-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+.news-filter-pill {
+    background: var(--bg-surface-hover);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    padding: 0.3rem 0.55rem;
+    font-family: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity 0.15s, border-color 0.15s, color 0.15s;
+}
+.news-filter-pill.active {
+    opacity: 1;
+    color: var(--text-primary);
+    border-color: var(--accent, #ff9900);
+}
+#valuation-table tbody tr.news-watch {
+    background: rgba(255, 184, 0, 0.08);
+    box-shadow: inset 3px 0 0 var(--accent, #ff9900);
+}
+.news-watch-star {
+    color: #ffb800;
+    font-weight: bold;
+}
+.news-inst-tag {
+    font-size: 0.68rem;
+    padding: 0.05rem 0.3rem;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    margin-left: 0.25rem;
+}
+.news-cat-chip {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: 2px;
+    margin-right: 0.4rem;
+    border: 1px solid var(--border);
+}
+.news-cat-chip.cat-material { border-color: #ff5555; color: #ff7b7b; }
+.news-cat-chip.cat-proventos { border-color: #f1c40f; color: #f7dc6f; }
+.news-cat-chip.cat-routine { border-color: var(--border); color: var(--text-secondary); }
+.news-cat-chip.cat-other { border-color: var(--border); color: var(--text-secondary); }

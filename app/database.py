@@ -9,8 +9,37 @@ db = SqliteDatabase(DB_PATH, pragmas={
     'foreign_keys': 1,
 })
 
+def _migrate_news_table():
+    """Idempotently adds parsed-metadata columns to an existing news table BEFORE create_tables/indexes."""
+    tables = {row[0] for row in db.execute_sql("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    if "news" not in tables:
+        return
+
+    existing = {row[1] for row in db.execute_sql("PRAGMA table_info(news)").fetchall()}
+    additions = [
+        ("asset", "VARCHAR(255)"),
+        ("segment", "VARCHAR(255)"),
+        ("company", "VARCHAR(255)"),
+        ("news_type", "VARCHAR(255)"),
+        ("category", "VARCHAR(255)"),
+        ("instrument", "VARCHAR(255)"),
+        ("is_correction", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    added = False
+    for col, col_type in additions:
+        if col not in existing:
+            db.execute_sql(f"ALTER TABLE news ADD COLUMN {col} {col_type}")
+            added = True
+
+    if added:
+        # Drop any indexes that may have been created prior to columns existing
+        for idx in ("news_asset", "news_category", "news_asset_published_at"):
+            db.execute_sql(f"DROP INDEX IF EXISTS {idx}")
+
+
 def init_db():
     from .models import News, IndexComposition, ParsedMetricsCache
     if db.is_closed():
         db.connect()
+    _migrate_news_table()
     db.create_tables([News, IndexComposition, ParsedMetricsCache])

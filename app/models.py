@@ -1,4 +1,4 @@
-from peewee import Model, CharField, DateTimeField, FloatField, TextField
+from peewee import BooleanField, Model, CharField, DateTimeField, FloatField, TextField
 from .database import db
 import datetime
 
@@ -11,6 +11,18 @@ class News(BaseModel):
     link = CharField(unique=True)
     published_at = DateTimeField(default=datetime.datetime.now)
     source = CharField()
+    asset = CharField(null=True, index=True)
+    segment = CharField(null=True)
+    company = CharField(null=True)
+    news_type = CharField(null=True)
+    category = CharField(null=True, index=True)
+    instrument = CharField(null=True)
+    is_correction = BooleanField(default=False)
+
+    class Meta:
+        indexes = (
+            (('asset', 'published_at'), False),
+        )
 
 class IndexComposition(BaseModel):
     index_name = CharField()  # e.g., 'IBOV', 'IFIX'

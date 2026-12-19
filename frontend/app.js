@@ -21,6 +21,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const filtersContainer = document.getElementById('filters-container');
     const newsDatePicker = document.getElementById('news-date-picker');
     const newsTypeFilter = document.getElementById('news-type-filter');
+    const newsControlsBar = document.getElementById('news-controls-bar');
+    const newsWatchToggle = document.getElementById('news-watch-toggle');
+    let newsWatchOnly = localStorage.getItem('news_watch_only') === 'true';
+    const activeNewsCategories = new Set(['material', 'proventos', 'routine', 'other']);
     const themeToggleBtn = document.getElementById('theme-toggle-btn');
     const viewToggleBtn = document.getElementById('view-toggle-btn');
     const valuationGrid = document.getElementById('valuation-grid');
@@ -95,18 +99,30 @@ document.addEventListener('DOMContentLoaded', () => {
             return devConf ? `/stocks/us?tickers=${devConf}` : `/reits/us`;
         }
         if (tabId === 'market-news') {
+            const params = new URLSearchParams();
             const dateVal = newsDatePicker.value.trim();
             if (dateVal) {
                 if (dateVal.includes('-')) {
-                    return `/news?date=${dateVal}`;
-                }
-                const parts = dateVal.split('/');
-                if (parts.length === 3) {
-                    const formattedDate = `${parts[2]}-${parts[1]}-${parts[0]}`;
-                    return `/news?date=${formattedDate}`;
+                    params.set('date', dateVal);
+                } else {
+                    const parts = dateVal.split('/');
+                    if (parts.length === 3) {
+                        params.set('date', `${parts[2]}-${parts[1]}-${parts[0]}`);
+                    }
                 }
             }
-            return `/news`;
+            const watchParts = [
+                localStorage.getItem('cfg_br') || '',
+                localStorage.getItem('cfg_fiis') || '',
+            ].map(s => s.trim()).filter(Boolean);
+            if (watchParts.length) {
+                params.set('watch', watchParts.join(','));
+            }
+            if (indexSelect && indexSelect.value) {
+                params.set('index', indexSelect.value);
+            }
+            const qs = params.toString();
+            return qs ? `/news?${qs}` : `/news`;
         }
         return null;
     }
@@ -172,6 +188,32 @@ document.addEventListener('DOMContentLoaded', () => {
             newsTypeFilter.addEventListener('change', (e) => {
                 currentNewsType = e.target.value.toLowerCase();
                 renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+            });
+        }
+
+        if (newsWatchToggle) {
+            newsWatchToggle.classList.toggle('active', newsWatchOnly);
+            newsWatchToggle.addEventListener('click', () => {
+                newsWatchOnly = !newsWatchOnly;
+                localStorage.setItem('news_watch_only', String(newsWatchOnly));
+                newsWatchToggle.classList.toggle('active', newsWatchOnly);
+                renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+            });
+        }
+
+        if (newsControlsBar) {
+            newsControlsBar.querySelectorAll('[data-news-cat]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const cat = btn.dataset.newsCat;
+                    if (activeNewsCategories.has(cat)) {
+                        activeNewsCategories.delete(cat);
+                        btn.classList.remove('active');
+                    } else {
+                        activeNewsCategories.add(cat);
+                        btn.classList.add('active');
+                    }
+                    renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+                });
             });
         }
 
@@ -502,11 +544,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (tabId === 'market-news') {
             newsDatePicker.style.display = 'block';
             if (newsTypeFilter) newsTypeFilter.style.display = 'block';
+            if (newsControlsBar) newsControlsBar.style.display = 'flex';
             if (manualAssetsSection) manualAssetsSection.style.display = 'none';
             if (exportBtn) exportBtn.style.display = 'none';
         } else {
             newsDatePicker.style.display = 'none';
             if (newsTypeFilter) newsTypeFilter.style.display = 'none';
+            if (newsControlsBar) newsControlsBar.style.display = 'none';
             if (exportBtn) {
                 if (config.type === 'config') {
                     exportBtn.style.display = 'none';
@@ -552,6 +596,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (tabId === 'market-news') {
                 parseNewsItems(data);
+                // Default sort: watchlist items first, then most recent first
+                data.sort((a, b) => {
+                    const wa = a.in_watchlist ? 1 : 0;
+                    const wb = b.in_watchlist ? 1 : 0;
+                    if (wa !== wb) return wb - wa;
+                    return String(b.published_at || '').localeCompare(String(a.published_at || ''));
+                });
             }
             
             currentData = data;
@@ -1134,10 +1185,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const globalTerm = searchInput.value.trim().toLowerCase();
         
         return currentData.filter(item => {
-            // 0. News Type Filter
-            if (currentNewsType && TAB_CONFIG[currentTab].type === 'news') {
-                const itemType = (item.parsedType || '').toLowerCase();
-                if (itemType !== currentNewsType) return false;
+            // 0. News Type, Watchlist & Materiality Filters
+            if (TAB_CONFIG[currentTab].type === 'news') {
+                if (newsWatchOnly && !item.in_watchlist) return false;
+                const cat = item.category || 'other';
+                if (!activeNewsCategories.has(cat)) return false;
+                if (currentNewsType) {
+                    const itemType = (item.parsedType || '').toLowerCase();
+                    if (itemType !== currentNewsType) return false;
+                }
             }
 
             // 1. Global Search Filter
@@ -1521,14 +1577,27 @@ document.addEventListener('DOMContentLoaded', () => {
             return formatLarge(val);
         };
 
+        const NEWS_CAT_BADGE = {
+            material: { icon: '🔴', label: 'Material', cls: 'cat-material' },
+            proventos: { icon: '🟡', label: 'Proventos', cls: 'cat-proventos' },
+            routine: { icon: '⚪', label: 'Routine', cls: 'cat-routine' },
+            other: { icon: '•', label: 'Other', cls: 'cat-other' },
+        };
+
         const rows = data.map(item => {
             if (type === 'news') {
-                return `<tr>
+                const catInfo = NEWS_CAT_BADGE[item.category] || NEWS_CAT_BADGE.other;
+                const watchStar = item.in_watchlist ? '<span class="news-watch-star" title="In your watchlist / active index">★</span> ' : '';
+                const instTag = (item.instrument && item.instrument !== 'stock')
+                    ? ` <span class="news-inst-tag">${escapeHTML(item.instrument.replace('_', '/').toUpperCase())}</span>`
+                    : '';
+                const corrTag = item.is_correction ? ' <span class="news-inst-tag" title="Corrected filing">(C)</span>' : '';
+                return `<tr class="${item.in_watchlist ? 'news-watch' : ''}">
                     <td style="white-space:nowrap">${item.parsedDate || '-'}</td>
                     <td style="white-space:nowrap">${item.parsedTime || '-'}</td>
-                    <td style="color:var(--text-secondary)">${item.parsedAsset || '-'}</td>
-                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${item.parsedHeadline || '-'}</a></td>
-                    <td style="white-space:nowrap; color:var(--accent)">${item.parsedType || '-'}</td>
+                    <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${escapeHTML(item.parsedAsset || '-')}${instTag}</td>
+                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}</td>
+                    <td style="white-space:nowrap"><span class="news-cat-chip ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span> <span style="color:var(--accent)">${escapeHTML(item.parsedType || '-')}</span></td>
                 </tr>`;
             }
 

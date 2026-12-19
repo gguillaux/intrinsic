@@ -144,8 +144,12 @@ def get_us_reits(tickers: Optional[str] = None):
     return calculate_ranking(results, 'us_reit')
 
 @router.get("/news")
-async def get_news(date: Optional[str] = None):
-    return fetch_and_store_news(date)
+async def get_news(
+    date: Optional[str] = None,
+    watch: Optional[str] = None,
+    index: Optional[str] = None,
+):
+    return fetch_and_store_news(date, watch=watch, index=index)
 
 class CacheConfigRequest(BaseModel):
     hours: int
