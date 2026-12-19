@@ -1387,3 +1387,29 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: #ff7b7b;
     background: rgba(255, 85, 85, 0.08);
 }
+
+/* --- SEC Form 4 Insider Badges & Cluster --- */
+.news-cat-chip.cat-insider {
+    border-color: #00ff9f;
+    color: #00ff9f;
+}
+.news-insider-buy-badge {
+    margin-top: 0.25rem;
+    font-size: 0.74rem;
+    color: #00ff9f;
+}
+.news-insider-sell-badge {
+    margin-top: 0.25rem;
+    font-size: 0.74rem;
+    color: #ffb86c;
+}
+.drawer-cluster-badge {
+    display: inline-block;
+    font-size: 0.7rem;
+    padding: 0.1rem 0.4rem;
+    margin-left: 0.4rem;
+    border: 1px solid #00ff9f;
+    color: #00ff9f;
+    background: rgba(0, 255, 159, 0.12);
+    vertical-align: middle;
+}

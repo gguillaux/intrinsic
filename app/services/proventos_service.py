@@ -277,9 +277,97 @@ def get_proventos_calendar(
         match = pick_best_cached_ticker(row["asset_root"], by_root, {row["ticker"]})
         price = match[1].get("price") if match else None
         row["price"] = price
+        row["currency"] = "BRL"
         row["yield_pct"] = round((row["value_net"] / price) * 100.0, 2) if (price and price > 0) else None
         row["is_upcoming"] = bool(row["data_com"] >= today_iso)
     return rows
+
+
+_US_WITHHOLDING_NET_FACTOR = 0.70  # 30% US dividend withholding tax for non-US investors
+
+
+def get_us_dividends_calendar(
+    tickers: List[str],
+    days_back: int = 90,
+) -> List[Dict[str, Any]]:
+    """
+    Fetches recent & upcoming US dividends via yfinance for the given US tickers.
+    Computes net payout after 30% US withholding tax (`value_net = 0.70 * gross`).
+    """
+    import yfinance as yf
+
+    cleaned = list(dict.fromkeys(t.strip().upper().replace(".", "-") for t in tickers if t and t.strip()))[:25]
+    if not cleaned:
+        return []
+
+    today = datetime.date.today()
+    cutoff = today - datetime.timedelta(days=days_back)
+    results: List[Dict[str, Any]] = []
+
+    def _fetch_one(sym: str) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        try:
+            tk = yf.Ticker(sym)
+            info = getattr(tk, "info", {}) or {}
+            price = info.get("currentPrice") or info.get("regularMarketPrice")
+            seen_dates = set()
+
+            # 1. Upcoming ex-dividend date if present in info
+            ex_ts = info.get("exDividendDate")
+            last_div = info.get("lastDividendValue")
+            if ex_ts and last_div and float(last_div) > 0:
+                ex_date = datetime.datetime.fromtimestamp(int(ex_ts), tz=datetime.timezone.utc).date()
+                if ex_date >= cutoff:
+                    gross = round(float(last_div), 4)
+                    net = round(gross * _US_WITHHOLDING_NET_FACTOR, 4)
+                    seen_dates.add(ex_date.isoformat())
+                    out.append({
+                        "ticker": sym,
+                        "kind": "DIVIDEND (US)",
+                        "value_gross": gross,
+                        "value_net": net,
+                        "data_com": ex_date.isoformat(),
+                        "pay_date": None,
+                        "price": price,
+                        "currency": "USD",
+                        "yield_pct": round((net / float(price)) * 100.0, 2) if (price and float(price) > 0) else None,
+                        "is_upcoming": ex_date >= today,
+                    })
+
+            # 2. Recent historical dividends
+            divs = getattr(tk, "dividends", None)
+            if divs is not None and len(divs) > 0:
+                for idx, val in divs.tail(4).items():
+                    d = idx.date() if hasattr(idx, "date") else None
+                    if not d or d < cutoff or d.isoformat() in seen_dates:
+                        continue
+                    gross = round(float(val), 4)
+                    if gross <= 0:
+                        continue
+                    net = round(gross * _US_WITHHOLDING_NET_FACTOR, 4)
+                    seen_dates.add(d.isoformat())
+                    out.append({
+                        "ticker": sym,
+                        "kind": "DIVIDEND (US)",
+                        "value_gross": gross,
+                        "value_net": net,
+                        "data_com": d.isoformat(),
+                        "pay_date": None,
+                        "price": price,
+                        "currency": "USD",
+                        "yield_pct": round((net / float(price)) * 100.0, 2) if (price and float(price) > 0) else None,
+                        "is_upcoming": d >= today,
+                    })
+        except Exception as e:
+            logger.debug("US dividend fetch failed for %s: %s", sym, e)
+        return out
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cleaned))) as ex:
+        for batch in ex.map(_fetch_one, cleaned):
+            results.extend(batch)
+
+    results.sort(key=lambda r: r.get("data_com") or "", reverse=True)
+    return results
 
 
 def attach_proventos_to_news(rows: List[Dict[str, Any]]) -> None:

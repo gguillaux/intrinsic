@@ -36,7 +36,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let newsWatchOnly = localStorage.getItem('news_watch_only') === 'true';
     let newsAlertsEnabled = localStorage.getItem('news_alerts_enabled') === 'true';
     let newsAlertTimer = null;
-    const activeNewsCategories = new Set(['material', 'proventos', 'routine', 'other']);
+    const activeNewsCategories = new Set(['material', 'insider', 'proventos', 'routine', 'other']);
     const selectedNewsTypes = new Set();
     let newsShowAll = false;
     const NEWS_PAGE_SIZE = 200;
@@ -152,7 +152,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const toVal = newsDateTo ? newsDateTo.value.trim() : '';
             if (fromVal) params.set('from', fromVal);
             if (toVal) params.set('to', toVal);
-            if (activeNewsCategories.size > 0 && activeNewsCategories.size < 4) {
+            if (activeNewsCategories.size > 0 && activeNewsCategories.size < 5) {
                 params.set('categories', Array.from(activeNewsCategories).join(','));
             }
             if (selectedNewsTypes.size > 0) {
@@ -755,7 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (newsRangeBar) newsRangeBar.style.display = 'flex';
             if (newsTypesDropdown) newsTypesDropdown.style.display = 'inline-block';
             if (newsControlsBar) newsControlsBar.style.display = 'flex';
-            if (newsProventosBtn) newsProventosBtn.style.display = currentNewsMarket === 'BR' ? 'inline-block' : 'none';
+            if (newsProventosBtn) newsProventosBtn.style.display = 'inline-block';
             if (manualAssetsSection) manualAssetsSection.style.display = 'none';
             if (exportBtn) exportBtn.style.display = 'none';
         } else {
@@ -1809,6 +1809,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const NEWS_CAT_BADGE = {
             material: { icon: '🔴', label: 'Material', cls: 'cat-material' },
+            insider: { icon: '🟢', label: 'Insider', cls: 'cat-insider' },
             proventos: { icon: '🟡', label: 'Proventos', cls: 'cat-proventos' },
             routine: { icon: '⚪', label: 'Routine', cls: 'cat-routine' },
             other: { icon: '•', label: 'Other', cls: 'cat-other' },
@@ -1854,13 +1855,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     const netTag = p.kind === 'JCP' ? ' líq' : '';
                     proventoBadge = `<div class="news-provento-badge">💰 R$ ${Number(p.value_net).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}${netTag} · com ${fmtD(p.data_com)} · pag ${fmtD(p.pay_date)}${yld}</div>`;
                 }
+                let insiderBadge = '';
+                if (item.insider && (item.insider.action === 'BUY' || item.insider.action === 'LARGE_SELL')) {
+                    const ins = item.insider;
+                    const valStr = ins.value_usd != null ? ` $${Number(ins.value_usd).toLocaleString('en-US', { maximumFractionDigits: 0 })}` : '';
+                    const roleStr = ins.insider_role ? ` · ${escapeHTML(ins.insider_role)}` : '';
+                    const isBuy = ins.action === 'BUY';
+                    insiderBadge = `<div class="${isBuy ? 'news-insider-buy-badge' : 'news-insider-sell-badge'}">${isBuy ? '🟢 OPEN-MARKET BUY' : '🟠 LARGE SELL'}${valStr}${roleStr} (${escapeHTML(ins.insider_name || '')})</div>`;
+                }
                 return `<tr class="${item.in_watchlist ? 'news-watch' : ''}">
                     <td style="white-space:nowrap">${item.parsedDate || '-'}</td>
                     <td style="white-space:nowrap">${item.parsedTime || '-'}</td>
                     <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${assetHtml}${instTag}</td>
                     <td class="news-context-cell" style="white-space:nowrap"${ctxTip}>${escapeHTML(item.parsedContext || '-')}</td>
                     <td class="${reactionClass}" style="white-space:nowrap">${reactionHtml}</td>
-                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}${proventoBadge}</td>
+                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}${proventoBadge}${insiderBadge}</td>
                     <td style="white-space:nowrap"><span class="news-cat-chip ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span> <span style="color:var(--accent)">${escapeHTML(item.parsedType || '-')}</span></td>
                 </tr>`;
             }
@@ -2105,10 +2114,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    async function openTickerDrawer(assetRoot, targetTab) {
+    async function openTickerDrawer(assetRoot, targetTab, marketOverride = null) {
         if (!drawerBackdrop || !assetRoot) return;
+        const mkt = marketOverride || currentNewsMarket;
         drawerCurrentAsset = assetRoot;
-        drawerCurrentTab = targetTab || 'br-stocks';
+        drawerCurrentTab = targetTab || (mkt === 'US' ? 'us-stocks' : 'br-stocks');
         drawerTitle.textContent = `${assetRoot} — 90d Filing History`;
         drawerSubtitle.textContent = 'Loading...';
         drawerStatsBar.innerHTML = '';
@@ -2117,28 +2127,47 @@ document.addEventListener('DOMContentLoaded', () => {
         drawerBackdrop.style.display = 'flex';
 
         try {
-            const resp = await fetch(`${API_BASE}/news/ticker/${encodeURIComponent(assetRoot)}?days=90&market=${encodeURIComponent(currentNewsMarket)}`);
+            const resp = await fetch(`${API_BASE}/news/ticker/${encodeURIComponent(assetRoot)}?days=90&market=${encodeURIComponent(mkt)}`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const hist = await resp.json();
 
             const burstHtml = hist.filing_burst
                 ? ' <span class="drawer-burst-badge" title="Last 7 days have >= 3x the prior weekly filing average">🔥 FILING BURST</span>'
                 : '';
-            drawerTitle.innerHTML = `${escapeHTML(hist.ticker || hist.root)}${burstHtml}`;
+            const clusterHtml = (hist.insider_summary && hist.insider_summary.insider_cluster)
+                ? ' <span class="drawer-cluster-badge" title="2+ distinct insiders executed open-market buys in the last 30 days">🟢 INSIDER BUY CLUSTER</span>'
+                : '';
+            drawerTitle.innerHTML = `${escapeHTML(hist.ticker || hist.root)}${burstHtml}${clusterHtml}`;
             drawerSubtitle.textContent = `${hist.total} filings in ${hist.days}d · ${hist.last_7d_count} in last 7d (avg ${hist.weekly_avg}/wk)`;
 
             const bc = hist.by_category || {};
             const m = hist.metrics;
+            const curSym = mkt === 'US' ? '$' : 'R$';
             const metricsChip = m && m.price != null
-                ? `<span class="news-cat-chip">R$ ${Number(m.price).toFixed(2)}${m.pe != null ? ` · P/E ${Number(m.pe).toFixed(1)}` : ''}${m.dividend_yield != null ? ` · DY ${Number(m.dividend_yield).toFixed(1)}%` : ''}</span>`
+                ? `<span class="news-cat-chip">${curSym} ${Number(m.price).toFixed(2)}${m.pe != null ? ` · P/E ${Number(m.pe).toFixed(1)}` : ''}${m.dividend_yield != null ? ` · DY ${Number(m.dividend_yield).toFixed(1)}%` : ''}</span>`
+                : '';
+            const adrChip = hist.linked_adr
+                ? `<button type="button" id="drawer-adr-link" class="news-filter-pill active" data-adr-ticker="${escapeHTML(hist.linked_adr.ticker)}" data-adr-market="${escapeHTML(hist.linked_adr.market)}">🔗 ${escapeHTML(hist.linked_adr.market)}: ${escapeHTML(hist.linked_adr.ticker)} (${hist.linked_adr.filings_count || 0})</button>`
+                : '';
+            const insChip = (hist.insider_summary && hist.insider_summary.buy_count > 0)
+                ? `<span class="news-cat-chip cat-insider">🟢 ${hist.insider_summary.buy_count} insider buys ($${Number(hist.insider_summary.total_buy_usd || 0).toLocaleString('en-US', { maximumFractionDigits: 0 })})</span>`
                 : '';
             drawerStatsBar.innerHTML = `
                 <span class="news-cat-chip cat-material">🔴 ${bc.material || 0}</span>
+                ${bc.insider ? `<span class="news-cat-chip cat-insider">🟢 ${bc.insider}</span>` : ''}
                 <span class="news-cat-chip cat-proventos">🟡 ${bc.proventos || 0}</span>
                 <span class="news-cat-chip cat-routine">⚪ ${bc.routine || 0}</span>
                 <span class="news-cat-chip cat-other">• ${bc.other || 0}</span>
-                ${metricsChip}
+                ${metricsChip}${insChip}${adrChip}
             `;
+            const adrBtn = document.getElementById('drawer-adr-link');
+            if (adrBtn) {
+                adrBtn.addEventListener('click', () => {
+                    const nextMkt = adrBtn.dataset.adrMarket;
+                    const nextSym = adrBtn.dataset.adrTicker;
+                    openTickerDrawer(nextSym, nextMkt === 'US' ? 'us-stocks' : 'br-stocks', nextMkt);
+                });
+            }
 
             // Render 90d sparkline with Chart.js + filing date markers
             if (drawerChartInstance) {
@@ -2261,11 +2290,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const rowsHtml = sorted.map(p => {
             const upTag = p.is_upcoming ? ' <span class="news-live-tag">UPCOMING</span>' : '';
             const yld = p.yield_pct != null ? `${Number(p.yield_pct).toFixed(2)}%` : '-';
+            const sym = p.currency === 'USD' ? '$' : 'R$';
             return `<tr>
                 <td style="font-weight:600;">${escapeHTML(p.ticker.replace('.SA', ''))}${upTag}</td>
                 <td><span class="news-cat-chip cat-proventos">${escapeHTML(p.kind)}</span></td>
-                <td>R$ ${Number(p.value_gross).toFixed(4)}</td>
-                <td class="good-metric">R$ ${Number(p.value_net).toFixed(4)}</td>
+                <td>${sym} ${Number(p.value_gross).toFixed(4)}</td>
+                <td class="good-metric">${sym} ${Number(p.value_net).toFixed(4)}</td>
                 <td class="good-metric">${yld}</td>
                 <td>${fmtD(p.data_com)}</td>
                 <td>${fmtD(p.pay_date)}</td>

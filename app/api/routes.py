@@ -26,7 +26,7 @@ from ..services.news_service import (
     get_ticker_news_history,
     get_watchlist_tickers,
 )
-from ..services.proventos_service import get_proventos_calendar
+from ..services.proventos_service import get_proventos_calendar, get_us_dividends_calendar
 from ..services.sec_news_service import fetch_and_store_sec_news
 from ..services.valuation_service import evaluate_ticker
 from ..models import ParsedMetricsCache
@@ -212,12 +212,19 @@ def get_new_news_alerts(
 
 @router.get("/news/proventos")
 def get_news_proventos_calendar(
+    market: str = "BR",
     watch: Optional[str] = None,
     index: Optional[str] = None,
     days_back: int = 30,
     refresh: bool = False,
 ):
-    """Returns upcoming & recent proventos (Dividends, JCP, FII Rendimentos) for watchlist tickers."""
+    """Returns upcoming & recent dividends/proventos for BR (Fundamentus) or US (yfinance, 30% withholding)."""
+    if (market or "BR").strip().upper() == "US":
+        from ..config import DEFAULT_US_REITS, DEFAULT_US_STOCKS
+        us_tickers = [t.strip().upper() for t in (watch or "").split(",") if t.strip()]
+        if not us_tickers:
+            us_tickers = list(DEFAULT_US_STOCKS) + list(DEFAULT_US_REITS)
+        return get_us_dividends_calendar(tickers=us_tickers, days_back=max(days_back, 90))
     tickers = get_watchlist_tickers(watch=watch, index=index)
     return get_proventos_calendar(tickers=tickers, days_back=days_back, force_refresh=refresh)
 

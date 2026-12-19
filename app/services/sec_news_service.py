@@ -22,6 +22,11 @@ from ..providers.sec_provider import (
 from .news_enrichment import summarize_metrics
 from .reaction_service import attach_us_price_reactions
 from .sec_classifier import classify_sec_filing
+from .sec_insider_service import (
+    get_linked_counterpart,
+    get_or_fetch_form4_trades,
+    summarize_form4_signal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -194,9 +199,32 @@ def fetch_and_store_sec_news(
             if any(tf in (r.get("news_type") or "").lower() or tf == (r.get("form_type") or "").lower() for tf in type_filters)
         ][:safe_limit]
 
+    parsed_form4_fetches = 0
     for row in rows:
         row["in_watchlist"] = normalize_us_ticker(row.get("asset") or "") in watch_set
         row["provento"] = None
+        row["insider"] = None
+        row["linked_adr"] = get_linked_counterpart(row.get("asset") or "", "US")
+
+        if row.get("form_type") in ("4", "4/A") and row.get("cik") and row.get("accession") and parsed_form4_fetches < 12:
+            trades = get_or_fetch_form4_trades(
+                cik=row["cik"],
+                ticker=row.get("asset") or "",
+                accession=row["accession"],
+                link=row.get("link") or "",
+            )
+            parsed_form4_fetches += 1
+            sig = summarize_form4_signal(trades)
+            if sig:
+                row["insider"] = sig
+                if sig["action"] == "BUY":
+                    row["category"] = "insider"
+                    if row.get("id"):
+                        News.update(category="insider").where(News.id == row["id"]).execute()
+                elif sig["action"] == "LARGE_SELL":
+                    row["category"] = "insider"
+                    if row.get("id"):
+                        News.update(category="insider").where(News.id == row["id"]).execute()
 
     _attach_us_metrics(rows)
     if include_reaction:

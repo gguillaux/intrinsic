@@ -39,6 +39,26 @@ class SecCompany(BaseModel):
     exchange = CharField(null=True)
     updated_at = DateTimeField(default=datetime.datetime.now)
 
+
+class InsiderTrade(BaseModel):
+    accession = CharField(index=True)
+    cik = CharField(index=True)
+    ticker = CharField(index=True)
+    insider_name = CharField()
+    insider_role = CharField(null=True)
+    transaction_code = CharField()                    # 'P', 'S', 'A', 'M', 'F', etc.
+    shares = FloatField()
+    price = FloatField(null=True)
+    value_usd = FloatField(null=True)
+    trade_date = CharField(null=True, index=True)     # 'YYYY-MM-DD'
+    is_10b5_1 = BooleanField(default=False)
+    fetched_at = DateTimeField(default=datetime.datetime.now)
+
+    class Meta:
+        indexes = (
+            (('accession', 'insider_name', 'transaction_code', 'trade_date', 'shares'), True),
+        )
+
 class IndexComposition(BaseModel):
     index_name = CharField()  # e.g., 'IBOV', 'IFIX'
     ticker = CharField()

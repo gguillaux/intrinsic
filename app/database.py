@@ -53,8 +53,8 @@ def _migrate_news_table():
 
 
 def init_db():
-    from .models import News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany
+    from .models import News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany, InsiderTrade
     if db.is_closed():
         db.connect()
     _migrate_news_table()
-    db.create_tables([News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany])
+    db.create_tables([News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany, InsiderTrade])

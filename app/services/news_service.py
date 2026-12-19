@@ -487,13 +487,34 @@ def get_ticker_news_history(
             for d, p in sorted(best_closes.items())
         ]
 
+    from .sec_insider_service import get_linked_counterpart, get_ticker_insider_summary
+
+    linked_adr = get_linked_counterpart(norm_root, mkt)
+    linked_count = 0
+    if linked_adr:
+        linked_count = (
+            News.select()
+            .where(
+                (News.market == linked_adr["market"])
+                & (News.asset == linked_adr["ticker"])
+                & (News.published_at >= start_dt)
+            )
+            .count()
+        )
+        linked_adr = {**linked_adr, "filings_count": linked_count}
+
+    insider_summary = get_ticker_insider_summary(norm_root, days=safe_days) if mkt == "US" else None
+
     return {
         "root": norm_root,
         "ticker": resolved_ticker,
+        "market": mkt,
         "instrument": instrument,
         "days": safe_days,
         "metrics": metrics,
         "prices": prices,
         "items": rows,
+        "linked_adr": linked_adr,
+        "insider_summary": insider_summary,
         **stats,
     }
