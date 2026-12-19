@@ -20,7 +20,7 @@ from ..services.data_service import (
 from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
 from ..providers.bcb_provider import get_macro_rates
 from ..services.index_service import get_index_composition
-from ..services.news_service import fetch_and_store_news
+from ..services.news_service import fetch_and_store_news, get_ticker_news_history
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
@@ -168,6 +168,12 @@ async def get_news(
         tickers=tickers,
         limit=limit,
     )
+
+
+@router.get("/news/ticker/{root}")
+def get_news_ticker_history(root: str, days: int = 90):
+    """Returns 90-day filing history, burst stats, and price sparkline for a ticker root."""
+    return get_ticker_news_history(root=root, days=days)
 
 
 class NewsEnrichRequest(BaseModel):

@@ -227,6 +227,27 @@
         </div>
     </div>
 
+    <!-- Per-Ticker 90-Day Filing History Drawer -->
+    <div id="ticker-drawer-backdrop" class="ticker-drawer-backdrop" style="display: none;">
+        <aside id="ticker-news-drawer" class="ticker-news-drawer" aria-label="Ticker filing history">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 id="drawer-title" style="margin: 0; font-size: 1.15rem;">—</h2>
+                    <div id="drawer-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;"></div>
+                </div>
+                <div style="display: flex; gap: 0.4rem; align-items: center;">
+                    <button type="button" id="drawer-open-tab" class="news-filter-pill active" title="Open ticker in Stocks/FIIs tab">Open in Tab ↗</button>
+                    <button type="button" id="drawer-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div id="drawer-stats-bar" class="drawer-stats-bar"></div>
+            <div id="drawer-chart-wrap" class="drawer-chart-wrap" style="display: none;">
+                <canvas id="drawer-sparkline" height="110"></canvas>
+            </div>
+            <div id="drawer-timeline" class="drawer-timeline"></div>
+        </aside>
+    </div>
+
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js"></script>

@@ -10,7 +10,11 @@ from ..models import IndexComposition, News, NewsFetchLog
 from .news_classifier import classify_category, classify_instrument, extract_ticker_root
 from .news_enrichment import attach_metrics_context
 from .news_parser import learn_aliases, parse_headline
-from .reaction_service import attach_price_reactions
+from .reaction_service import (
+    _fetch_closes_batch,
+    _resolve_candidate_tickers,
+    attach_price_reactions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -362,3 +366,119 @@ def fetch_and_store_news(
         for row in rows:
             row["reaction"] = None
     return rows
+
+
+def compute_ticker_news_stats(
+    rows: List[Dict[str, Any]],
+    days: int = 90,
+    today: Optional[datetime.date] = None,
+) -> Dict[str, Any]:
+    """
+    Computes category counts, 7-day vs. 90-day weekly average, and a
+    `filing_burst` flag (True when last 7 days have >= 3 filings AND >= 3x the
+    prior weekly average).
+    """
+    ref_today = today or datetime.date.today()
+    cutoff_7d = ref_today - datetime.timedelta(days=6)
+
+    by_category = {"material": 0, "proventos": 0, "routine": 0, "other": 0}
+    last_7d_count = 0
+
+    for row in rows:
+        cat = row.get("category") or "other"
+        by_category[cat] = by_category.get(cat, 0) + 1
+        pub = row.get("published_at")
+        pub_date: Optional[datetime.date] = None
+        if isinstance(pub, datetime.datetime):
+            pub_date = pub.date()
+        elif isinstance(pub, str) and len(pub) >= 10:
+            pub_date = _parse_date_str(pub[:10])
+        if pub_date and pub_date >= cutoff_7d:
+            last_7d_count += 1
+
+    total = len(rows)
+    total_weeks = max(days / 7.0, 1.0)
+    weekly_avg = round(total / total_weeks, 2)
+
+    prior_count = total - last_7d_count
+    prior_weeks = max((days - 7) / 7.0, 1.0)
+    prior_weekly_avg = prior_count / prior_weeks
+    filing_burst = last_7d_count >= 3 and (
+        prior_weekly_avg == 0 or last_7d_count >= 3.0 * prior_weekly_avg
+    )
+
+    return {
+        "total": total,
+        "by_category": by_category,
+        "last_7d_count": last_7d_count,
+        "weekly_avg": weekly_avg,
+        "filing_burst": filing_burst,
+    }
+
+
+def get_ticker_news_history(
+    root: str,
+    days: int = 90,
+    fetch_prices_fn=_fetch_closes_batch,
+) -> Dict[str, Any]:
+    """
+    Returns the last `days` of filings for a 4-char ticker root along with
+    category stats, filing-burst flag, cached metrics, and a daily price sparkline.
+    """
+    norm_root = extract_ticker_root(root)
+    safe_days = max(7, min(int(days or 90), 365))
+    today = datetime.date.today()
+    start_date = today - datetime.timedelta(days=safe_days)
+    start_dt = datetime.datetime.combine(start_date, datetime.time.min)
+
+    backfill_parsed_news(limit=2000)
+
+    rows = list(
+        News.select()
+        .where((News.asset == norm_root) & (News.published_at >= start_dt))
+        .order_by(News.published_at.desc())
+        .limit(200)
+        .dicts()
+    )
+    for row in rows:
+        if row.get("category") is None:
+            row.update(_enrich_title(row.get("title", "")))
+
+    attach_metrics_context(rows)
+    stats = compute_ticker_news_stats(rows, days=safe_days, today=today)
+
+    metrics = rows[0].get("metrics") if rows else None
+    instrument = rows[0].get("instrument") if rows else "stock"
+    sample_row = {"asset": norm_root, "instrument": instrument, "metrics": metrics}
+    candidates = _resolve_candidate_tickers(sample_row, {})
+
+    resolved_ticker: Optional[str] = metrics.get("ticker") if isinstance(metrics, dict) else None
+    prices: List[Dict[str, Any]] = []
+    if candidates:
+        batch = fetch_prices_fn(candidates, start_date, today + datetime.timedelta(days=1))
+        best_closes: Dict[datetime.date, float] = {}
+        best_vol = -1.0
+        for cand in candidates:
+            entry = batch.get(cand)
+            if not entry:
+                continue
+            closes, avg_vol = entry if isinstance(entry, tuple) else (entry, 0.0)
+            if closes and avg_vol > best_vol:
+                best_vol = avg_vol
+                best_closes = closes
+                resolved_ticker = cand
+        prices = [
+            {"date": d.isoformat(), "close": round(p, 2)}
+            for d, p in sorted(best_closes.items())
+        ]
+
+    return {
+        "root": norm_root,
+        "ticker": resolved_ticker,
+        "instrument": instrument,
+        "days": safe_days,
+        "metrics": metrics,
+        "prices": prices,
+        "items": rows,
+        **stats,
+    }

@@ -1949,16 +1949,169 @@ document.addEventListener('DOMContentLoaded', () => {
                     e.preventDefault();
                     const asset = link.dataset.asset;
                     const targetTab = link.dataset.targetTab || 'br-stocks';
-                    navItems.forEach(n => {
-                        n.classList.toggle('active', n.dataset.tab === targetTab);
-                    });
-                    currentTab = targetTab;
-                    loadTabData(targetTab).then(() => {
-                        searchInput.value = asset;
-                        renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
-                    });
+                    openTickerDrawer(asset, targetTab);
                 });
             });
+        }
+    }
+
+    // --- Per-Ticker 90-Day History Drawer ---
+    const drawerBackdrop = document.getElementById('ticker-drawer-backdrop');
+    const drawerTitle = document.getElementById('drawer-title');
+    const drawerSubtitle = document.getElementById('drawer-subtitle');
+    const drawerStatsBar = document.getElementById('drawer-stats-bar');
+    const drawerChartWrap = document.getElementById('drawer-chart-wrap');
+    const drawerTimeline = document.getElementById('drawer-timeline');
+    const drawerCloseBtn = document.getElementById('drawer-close-btn');
+    const drawerOpenTabBtn = document.getElementById('drawer-open-tab');
+    let drawerChartInstance = null;
+    let drawerCurrentAsset = null;
+    let drawerCurrentTab = 'br-stocks';
+
+    function closeTickerDrawer() {
+        if (drawerBackdrop) drawerBackdrop.style.display = 'none';
+        if (drawerChartInstance) {
+            drawerChartInstance.destroy();
+            drawerChartInstance = null;
+        }
+    }
+
+    if (drawerCloseBtn) drawerCloseBtn.addEventListener('click', closeTickerDrawer);
+    if (drawerBackdrop) {
+        drawerBackdrop.addEventListener('click', (e) => {
+            if (e.target === drawerBackdrop) closeTickerDrawer();
+        });
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && drawerBackdrop && drawerBackdrop.style.display !== 'none') {
+            closeTickerDrawer();
+        }
+    });
+    if (drawerOpenTabBtn) {
+        drawerOpenTabBtn.addEventListener('click', () => {
+            if (!drawerCurrentAsset) return;
+            const asset = drawerCurrentAsset;
+            const targetTab = drawerCurrentTab;
+            closeTickerDrawer();
+            navItems.forEach(n => n.classList.toggle('active', n.dataset.tab === targetTab));
+            currentTab = targetTab;
+            loadTabData(targetTab).then(() => {
+                searchInput.value = asset;
+                renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+            });
+        });
+    }
+
+    async function openTickerDrawer(assetRoot, targetTab) {
+        if (!drawerBackdrop || !assetRoot) return;
+        drawerCurrentAsset = assetRoot;
+        drawerCurrentTab = targetTab || 'br-stocks';
+        drawerTitle.textContent = `${assetRoot} — 90d Filing History`;
+        drawerSubtitle.textContent = 'Loading...';
+        drawerStatsBar.innerHTML = '';
+        drawerChartWrap.style.display = 'none';
+        drawerTimeline.innerHTML = '<div style="padding:1rem; color:var(--text-secondary);">Fetching 90-day history...</div>';
+        drawerBackdrop.style.display = 'flex';
+
+        try {
+            const resp = await fetch(`${API_BASE}/news/ticker/${encodeURIComponent(assetRoot)}?days=90`);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const hist = await resp.json();
+
+            const burstHtml = hist.filing_burst
+                ? ' <span class="drawer-burst-badge" title="Last 7 days have >= 3x the prior weekly filing average">🔥 FILING BURST</span>'
+                : '';
+            drawerTitle.innerHTML = `${escapeHTML(hist.ticker || hist.root)}${burstHtml}`;
+            drawerSubtitle.textContent = `${hist.total} filings in ${hist.days}d · ${hist.last_7d_count} in last 7d (avg ${hist.weekly_avg}/wk)`;
+
+            const bc = hist.by_category || {};
+            const m = hist.metrics;
+            const metricsChip = m && m.price != null
+                ? `<span class="news-cat-chip">R$ ${Number(m.price).toFixed(2)}${m.pe != null ? ` · P/E ${Number(m.pe).toFixed(1)}` : ''}${m.dividend_yield != null ? ` · DY ${Number(m.dividend_yield).toFixed(1)}%` : ''}</span>`
+                : '';
+            drawerStatsBar.innerHTML = `
+                <span class="news-cat-chip cat-material">🔴 ${bc.material || 0}</span>
+                <span class="news-cat-chip cat-proventos">🟡 ${bc.proventos || 0}</span>
+                <span class="news-cat-chip cat-routine">⚪ ${bc.routine || 0}</span>
+                <span class="news-cat-chip cat-other">• ${bc.other || 0}</span>
+                ${metricsChip}
+            `;
+
+            // Render 90d sparkline with Chart.js + filing date markers
+            if (drawerChartInstance) {
+                drawerChartInstance.destroy();
+                drawerChartInstance = null;
+            }
+            if (hist.prices && hist.prices.length >= 2 && typeof Chart !== 'undefined') {
+                drawerChartWrap.style.display = 'block';
+                const labels = hist.prices.map(p => p.date);
+                const closes = hist.prices.map(p => p.close);
+
+                const dateCats = {};
+                (hist.items || []).forEach(it => {
+                    const d = String(it.published_at || '').slice(0, 10);
+                    if (!d) return;
+                    const rank = { material: 3, proventos: 2, routine: 1, other: 0 };
+                    const cur = dateCats[d];
+                    if (!cur || (rank[it.category] || 0) > (rank[cur] || 0)) {
+                        dateCats[d] = it.category || 'other';
+                    }
+                });
+                const ptRadii = labels.map(d => (dateCats[d] === 'material' ? 5 : (dateCats[d] === 'proventos' ? 4 : 0)));
+                const ptColors = labels.map(d => (dateCats[d] === 'material' ? '#ff5555' : (dateCats[d] === 'proventos' ? '#f1c40f' : 'transparent')));
+
+                const ctx = document.getElementById('drawer-sparkline').getContext('2d');
+                drawerChartInstance = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels,
+                        datasets: [{
+                            data: closes,
+                            borderColor: '#00ff9f',
+                            borderWidth: 1.5,
+                            fill: false,
+                            tension: 0.15,
+                            pointRadius: ptRadii,
+                            pointBackgroundColor: ptColors,
+                            pointBorderColor: ptColors,
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { display: false },
+                            y: {
+                                ticks: { color: '#8b949e', font: { size: 10 } },
+                                grid: { color: 'rgba(255,255,255,0.06)' },
+                            }
+                        }
+                    }
+                });
+            }
+
+            // Render timeline
+            const CAT_ICON = { material: '🔴', proventos: '🟡', routine: '⚪', other: '•' };
+            if (!hist.items || hist.items.length === 0) {
+                drawerTimeline.innerHTML = '<div style="padding:1rem; color:var(--text-secondary);">No filings found in the last 90 days.</div>';
+            } else {
+                drawerTimeline.innerHTML = hist.items.map(it => {
+                    const dt = String(it.published_at || '').replace('T', ' ').slice(0, 16);
+                    const cat = it.category || 'other';
+                    const icon = CAT_ICON[cat] || '•';
+                    return `<div class="drawer-timeline-item">
+                        <div class="drawer-timeline-meta">
+                            <span>${escapeHTML(dt)}</span>
+                            <span class="news-cat-chip cat-${cat}">${icon} ${escapeHTML(cat)}</span>
+                        </div>
+                        <a href="${it.link}" target="_blank" class="drawer-timeline-link">${escapeHTML(it.news_type || it.title || '-')}</a>
+                    </div>`;
+                }).join('');
+            }
+        } catch (err) {
+            drawerSubtitle.textContent = 'Error loading history';
+            drawerTimeline.innerHTML = `<div class="bad-metric" style="padding:1rem;">${escapeHTML(err.message)}</div>`;
         }
     }
 
