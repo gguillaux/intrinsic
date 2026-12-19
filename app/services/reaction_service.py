@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 MARKET_CLOSE_HOUR = 17  # B3 regular session close (BRT)
 _WINDOW_PAD_DAYS = 7
 _CACHE_TTL_SECONDS = 3600.0
+_MAX_SPECULATIVE_ROOTS = 25
 # Cache key: (ticker, start_iso, end_iso) -> ((closes_by_date, avg_volume), timestamp)
 _PRICE_CACHE: Dict[Tuple[str, str, str], Tuple[Tuple[Dict[datetime.date, float], float], float]] = {}
 _CACHE_LOCK = threading.Lock()
@@ -99,8 +100,9 @@ def _resolve_candidate_tickers(row: Dict[str, Any], watch_by_root: Dict[str, str
     """
     Returns ordered candidate `.SA` tickers for a news row (skips BDR/ETF/CRI).
     If the exact share class is known (cache or watchlist), returns `[ticker]`.
-    Otherwise for stocks returns `[<ROOT>4.SA, <ROOT>3.SA]` so the more liquid
-    share class is chosen automatically.
+    For unknown/uncached tickers, only speculatively probes `4.SA`/`3.SA` (or
+    `11.SA` for FIIs) on material/proventos filings to avoid hammering Yahoo
+    with hundreds of routine BDR/ETF/illiquid symbols.
     """
     if row.get("instrument") in ("bdr", "etf", "cri_cra"):
         return []
@@ -115,6 +117,12 @@ def _resolve_candidate_tickers(row: Dict[str, Any], watch_by_root: Dict[str, str
     if root in watch_by_root:
         t = watch_by_root[root]
         return [t if t.endswith(".SA") else f"{t}.SA"]
+
+    # Skip speculative lookups on routine/other uncached filings (mostly BDR/ETF noise)
+    cat = row.get("category")
+    if cat is not None and cat not in ("material", "proventos"):
+        return []
+
     if row.get("instrument") == "fii":
         return [f"{root}11.SA"]
     return [f"{root}4.SA", f"{root}3.SA"]
@@ -172,6 +180,9 @@ def _fetch_closes_batch(
     if not to_fetch:
         return result
 
+    yf_logger = logging.getLogger("yfinance")
+    prev_level = yf_logger.level
+    yf_logger.setLevel(logging.CRITICAL)
     try:
         df = yf.download(
             to_fetch,
@@ -184,6 +195,8 @@ def _fetch_closes_batch(
     except Exception as e:
         logger.warning("Batched reaction price download failed: %s", e)
         return result
+    finally:
+        yf_logger.setLevel(prev_level)
 
     fetched = _extract_series_and_volume(df, to_fetch)
     with _CACHE_LOCK:
@@ -211,9 +224,16 @@ def attach_price_reactions(
     unique_tickers: Set[str] = set()
     pub_dates: List[datetime.date] = []
 
+    speculative_roots: Set[str] = set()
     for row in rows:
         pub_dt = _parse_published_dt(row.get("published_at"))
         cands = _resolve_candidate_tickers(row, watch_by_root) if pub_dt is not None else []
+        if len(cands) > 1:
+            root = extract_ticker_root(row.get("asset") or "")
+            if root not in speculative_roots and len(speculative_roots) >= _MAX_SPECULATIVE_ROOTS:
+                cands = []
+            elif root:
+                speculative_roots.add(root)
         row_candidates.append(cands)
         if cands and pub_dt is not None:
             pub_dates.append(pub_dt.date())

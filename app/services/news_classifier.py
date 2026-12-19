@@ -64,7 +64,8 @@ _ROUTINE_KEYWORDS = (
 
 _BDR_ASSET_RE = re.compile(r"^[A-Z][0-9][A-Z0-9]{2}$")
 _CRI_CRA_RE = re.compile(r"\b(CRI|CRA|DEBENTURE|DEBENTURES)\b")
-_ETF_RE = re.compile(r"\b(ETF|FUNDO DE INDICE)\b")
+_ETF_RE = re.compile(r"\b(ETF|FUNDO DE INDICE|ISHARES|VANGUARD|INVESCO|BLACKROCK|SPDR|NASDAQ|MSCI|TREASURY|BITCOIN|HASH11)\b")
+_BDR_TITLE_RE = re.compile(r"\b(BDR|DRN|INC|CORP|PLC|LTD|TRUST|SHARES|HOLDINGS)\b")
 _FII_RE = re.compile(r"\b(FII|FIAGRO|FI INFRA|FDO INV IMOB|FUNDO IMOBILIARIO)\b")
 
 
@@ -116,6 +117,8 @@ def classify_instrument(asset: Optional[str], title: str = "") -> str:
         return "etf"
     if _FII_RE.search(norm_title):
         return "fii"
+    if _BDR_TITLE_RE.search(norm_title):
+        return "bdr"
     return "stock"
 
 
