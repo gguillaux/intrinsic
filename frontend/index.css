@@ -1292,3 +1292,10 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     font-size: 0.76rem;
     text-transform: uppercase;
 }
+
+/* --- Market News: B3 / SEC Market Toggle --- */
+.news-market-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}

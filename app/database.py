@@ -17,6 +17,7 @@ def _migrate_news_table():
 
     existing = {row[1] for row in db.execute_sql("PRAGMA table_info(news)").fetchall()}
     additions = [
+        ("market", "VARCHAR(16) NOT NULL DEFAULT 'BR'"),
         ("asset", "VARCHAR(255)"),
         ("segment", "VARCHAR(255)"),
         ("company", "VARCHAR(255)"),
@@ -24,6 +25,11 @@ def _migrate_news_table():
         ("category", "VARCHAR(255)"),
         ("instrument", "VARCHAR(255)"),
         ("is_correction", "INTEGER NOT NULL DEFAULT 0"),
+        ("form_type", "VARCHAR(32)"),
+        ("items", "VARCHAR(255)"),
+        ("cik", "VARCHAR(16)"),
+        ("accession", "VARCHAR(32)"),
+        ("tz", "VARCHAR(64) NOT NULL DEFAULT 'America/Sao_Paulo'"),
     ]
     added = False
     for col, col_type in additions:
@@ -33,13 +39,22 @@ def _migrate_news_table():
 
     if added:
         # Drop any indexes that may have been created prior to columns existing
-        for idx in ("news_asset", "news_category", "news_asset_published_at"):
+        for idx in (
+            "news_asset",
+            "news_category",
+            "news_asset_published_at",
+            "news_market",
+            "news_market_published_at",
+            "news_form_type",
+            "news_cik",
+            "news_accession",
+        ):
             db.execute_sql(f"DROP INDEX IF EXISTS {idx}")
 
 
 def init_db():
-    from .models import News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento
+    from .models import News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany
     if db.is_closed():
         db.connect()
     _migrate_news_table()
-    db.create_tables([News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento])
+    db.create_tables([News, IndexComposition, ParsedMetricsCache, NewsFetchLog, Provento, SecCompany])

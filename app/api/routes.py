@@ -27,6 +27,7 @@ from ..services.news_service import (
     get_watchlist_tickers,
 )
 from ..services.proventos_service import get_proventos_calendar
+from ..services.sec_news_service import fetch_and_store_sec_news
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
@@ -151,6 +152,7 @@ def get_us_reits(tickers: Optional[str] = None):
 
 @router.get("/news")
 async def get_news(
+    market: str = "BR",
     date: Optional[str] = None,
     from_date: Optional[str] = Query(default=None, alias="from"),
     to_date: Optional[str] = Query(default=None, alias="to"),
@@ -162,6 +164,18 @@ async def get_news(
     include_reaction: bool = True,
     limit: int = 200,
 ):
+    if (market or "BR").strip().upper() == "US":
+        return fetch_and_store_sec_news(
+            target_date_str=date,
+            watch=watch,
+            from_date_str=from_date,
+            to_date_str=to_date,
+            categories=categories,
+            types=types,
+            tickers=tickers,
+            include_reaction=include_reaction,
+            limit=limit,
+        )
     return fetch_and_store_news(
         target_date_str=date,
         watch=watch,
@@ -178,24 +192,31 @@ async def get_news(
 
 @router.get("/news/new")
 def get_new_news_alerts(
+    market: str = "BR",
     since_id: int = 0,
     watch: Optional[str] = None,
     index: Optional[str] = None,
     categories: str = "material",
 ):
     """
-    Lightweight polling endpoint for browser notifications.
-    Fetches today's latest B3 filings (without price reactions) and returns
-    only new items (`id > since_id`) matching the watchlist and categories.
+    Lightweight polling endpoint for browser notifications (supports both BR & US).
     """
     today_iso = datetime.date.today().isoformat()
-    rows = fetch_and_store_news(
-        target_date_str=today_iso,
-        watch=watch,
-        index=index,
-        include_reaction=False,
-        limit=100,
-    )
+    if (market or "BR").strip().upper() == "US":
+        rows = fetch_and_store_sec_news(
+            target_date_str=today_iso,
+            watch=watch,
+            include_reaction=False,
+            limit=100,
+        )
+    else:
+        rows = fetch_and_store_news(
+            target_date_str=today_iso,
+            watch=watch,
+            index=index,
+            include_reaction=False,
+            limit=100,
+        )
     latest_id = max((int(r["id"]) for r in rows if r.get("id") is not None), default=since_id)
     cat_set = {c.strip().lower() for c in categories.split(",") if c.strip()}
 
@@ -227,38 +248,43 @@ def get_news_proventos_calendar(
 
 
 @router.get("/news/ticker/{root}")
-def get_news_ticker_history(root: str, days: int = 90):
-    """Returns 90-day filing history, burst stats, and price sparkline for a ticker root."""
-    return get_ticker_news_history(root=root, days=days)
+def get_news_ticker_history(root: str, days: int = 90, market: str = "BR"):
+    """Returns 90-day filing history, burst stats, and price sparkline for a ticker."""
+    return get_ticker_news_history(root=root, days=days, market=market)
 
 
 class NewsEnrichRequest(BaseModel):
     tickers: List[str]
+    market: str = "BR"
 
 
 @router.post("/news/enrich")
 def enrich_news_tickers(req: NewsEnrichRequest):
     """On-demand fetches and caches fundamentals for uncached tickers shown in the News tab."""
+    is_us = (req.market or "BR").strip().upper() == "US"
     cleaned = []
     seen = set()
     for raw in req.tickers:
         t = raw.strip().upper()
         if not t:
             continue
-        if not t.endswith(".SA"):
+        if not is_us and not t.endswith(".SA"):
             t = f"{t}.SA"
         if t not in seen:
             seen.add(t)
             cleaned.append(t)
     cleaned = cleaned[:25]
 
-    fiis = [t for t in cleaned if t[:-3].endswith("11")]
-    stocks = [t for t in cleaned if not t[:-3].endswith("11")]
-
-    if stocks:
-        fetch_many_stocks(stocks, is_us_reit=False, fetch_fn=fetch_stock_metrics)
-    if fiis:
-        fetch_many_reits(fiis, fetch_fn=fetch_reit_metrics)
+    if is_us:
+        if cleaned:
+            fetch_many_stocks(cleaned, is_us_reit=False, fetch_fn=fetch_stock_metrics)
+    else:
+        fiis = [t for t in cleaned if t[:-3].endswith("11")]
+        stocks = [t for t in cleaned if not t[:-3].endswith("11")]
+        if stocks:
+            fetch_many_stocks(stocks, is_us_reit=False, fetch_fn=fetch_stock_metrics)
+        if fiis:
+            fetch_many_reits(fiis, fetch_fn=fetch_reit_metrics)
 
     return {"status": "ok", "fetched": len(cleaned), "tickers": cleaned}
 

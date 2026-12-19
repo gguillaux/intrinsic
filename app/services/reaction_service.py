@@ -45,14 +45,15 @@ def compute_price_reaction(
     closes_by_date: Dict[datetime.date, float],
     published_at: Any,
     current_price: Optional[float] = None,
+    market_close_hour: int = MARKET_CLOSE_HOUR,
 ) -> Optional[Dict[str, Any]]:
     """
     Pure raw % price reaction calculator.
 
     Rules:
-      - If filing is on a trading day AFTER 17:00 BRT, `before_date` is that
-        same trading day; otherwise `before_date` is the last trading day
-        strictly before `published_at.date()`.
+      - If filing is on a trading day AFTER `market_close_hour` (17:00 BRT for B3,
+        16:00 ET for US), `before_date` is that same trading day; otherwise
+        `before_date` is the last trading day strictly before `published_at.date()`.
       - `after_date` is the first trading day strictly after `before_date`.
       - If no `after_date` exists yet (same-day filing) and `current_price` is
         available, computes the live % move and marks `is_live=True`.
@@ -64,7 +65,7 @@ def compute_price_reaction(
         return None
 
     pub_date = pub_dt.date()
-    after_close = pub_dt.hour >= MARKET_CLOSE_HOUR
+    after_close = pub_dt.hour >= market_close_hour
     dates = sorted(d for d, p in closes_by_date.items() if p is not None and p > 0)
     if not dates:
         return None
@@ -258,6 +259,57 @@ def attach_price_reactions(
             row["reaction"] = best_reaction
         else:
             row["reaction"] = None
+
+
+def attach_us_price_reactions(
+    rows: List[Dict[str, Any]],
+    fetch_fn=_fetch_closes_batch,
+) -> None:
+    """In-place attaches raw % US price reactions (16:00 ET cutoff, no `.SA` suffix)."""
+    row_tickers: List[Optional[str]] = []
+    unique_tickers: Set[str] = set()
+    pub_dates: List[datetime.date] = []
+
+    for row in rows:
+        pub_dt = _parse_published_dt(row.get("published_at"))
+        asset = (row.get("asset") or "").strip().upper()
+        if pub_dt is None or not asset:
+            row_tickers.append(None)
+            continue
+        yf_sym = asset.replace(".", "-")
+        row_tickers.append(yf_sym)
+        unique_tickers.add(yf_sym)
+        pub_dates.append(pub_dt.date())
+
+    if not unique_tickers or not pub_dates:
+        for row in rows:
+            row["reaction"] = None
+        return
+
+    today = datetime.date.today()
+    start_date = min(pub_dates) - datetime.timedelta(days=_WINDOW_PAD_DAYS)
+    end_date = min(max(pub_dates) + datetime.timedelta(days=_WINDOW_PAD_DAYS), today + datetime.timedelta(days=1))
+    batch_data = fetch_fn(sorted(unique_tickers), start_date, end_date)
+
+    for row, ticker in zip(rows, row_tickers):
+        if not ticker:
+            row["reaction"] = None
+            continue
+        entry = batch_data.get(ticker)
+        if not entry:
+            row["reaction"] = None
+            continue
+        closes = entry[0] if isinstance(entry, tuple) else entry
+        metrics = row.get("metrics") or {}
+        reaction = compute_price_reaction(
+            closes,
+            row.get("published_at"),
+            current_price=metrics.get("price"),
+            market_close_hour=16,  # US NYSE/Nasdaq close (16:00 ET)
+        )
+        if reaction is not None:
+            reaction["ticker"] = ticker
+        row["reaction"] = reaction
 
 
 def reset_reaction_cache() -> None:

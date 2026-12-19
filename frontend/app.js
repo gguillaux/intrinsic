@@ -19,6 +19,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const aboutSection = document.getElementById('about-section');
     const aboutContent = document.getElementById('about-content');
     const filtersContainer = document.getElementById('filters-container');
+    const newsMarketToggle = document.getElementById('news-market-toggle');
+    let currentNewsMarket = localStorage.getItem('news_market') || 'BR';
     const newsRangeBar = document.getElementById('news-range-bar');
     const newsDateFrom = document.getElementById('news-date-from');
     const newsDateTo = document.getElementById('news-date-to');
@@ -52,6 +54,24 @@ document.addEventListener('DOMContentLoaded', () => {
         start.setDate(end.getDate() - (days - 1));
         if (newsDateFrom) newsDateFrom.value = formatIsoDate(start);
         if (newsDateTo) newsDateTo.value = formatIsoDate(end);
+        if (newsMarketToggle) {
+            newsMarketToggle.querySelectorAll('[data-news-market]').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.newsMarket === currentNewsMarket);
+                btn.addEventListener('click', () => {
+                    const mkt = btn.dataset.newsMarket;
+                    if (mkt === currentNewsMarket) return;
+                    currentNewsMarket = mkt;
+                    localStorage.setItem('news_market', mkt);
+                    newsMarketToggle.querySelectorAll('[data-news-market]').forEach(b => {
+                        b.classList.toggle('active', b.dataset.newsMarket === mkt);
+                    });
+                    // SEC watchlist filings are less frequent than whole-market B3, so default to 7d on US
+                    setNewsPresetDays(mkt === 'US' ? 7 : 1);
+                    if (currentTab === 'market-news') loadTabData('market-news');
+                });
+            });
+        }
+
         if (newsRangeBar) {
             newsRangeBar.querySelectorAll('[data-news-preset]').forEach(btn => {
                 btn.classList.toggle('active', Number(btn.dataset.newsPreset) === days);
@@ -127,6 +147,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (tabId === 'market-news') {
             const params = new URLSearchParams();
+            params.set('market', currentNewsMarket);
             const fromVal = newsDateFrom ? newsDateFrom.value.trim() : '';
             const toVal = newsDateTo ? newsDateTo.value.trim() : '';
             if (fromVal) params.set('from', fromVal);
@@ -138,18 +159,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 params.set('types', Array.from(selectedNewsTypes).join(','));
             }
             params.set('limit', '500');
-            const watchParts = [
-                localStorage.getItem('cfg_br') || '',
-                localStorage.getItem('cfg_fiis') || '',
-            ].map(s => s.trim()).filter(Boolean);
-            if (watchParts.length) {
-                params.set('watch', watchParts.join(','));
+            if (currentNewsMarket === 'US') {
+                const usWatch = [
+                    localStorage.getItem('cfg_us') || '',
+                    localStorage.getItem('cfg_reits') || '',
+                ].map(s => s.trim()).filter(Boolean);
+                if (usWatch.length) params.set('watch', usWatch.join(','));
+            } else {
+                const watchParts = [
+                    localStorage.getItem('cfg_br') || '',
+                    localStorage.getItem('cfg_fiis') || '',
+                ].map(s => s.trim()).filter(Boolean);
+                if (watchParts.length) params.set('watch', watchParts.join(','));
+                if (indexSelect && indexSelect.value) params.set('index', indexSelect.value);
             }
-            if (indexSelect && indexSelect.value) {
-                params.set('index', indexSelect.value);
-            }
-            const qs = params.toString();
-            return qs ? `/news?${qs}` : `/news`;
+            return `/news?${params.toString()}`;
         }
         return null;
     }
@@ -211,6 +235,24 @@ document.addEventListener('DOMContentLoaded', () => {
             loadTabData(currentTab);
         });
 
+        if (newsMarketToggle) {
+            newsMarketToggle.querySelectorAll('[data-news-market]').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.newsMarket === currentNewsMarket);
+                btn.addEventListener('click', () => {
+                    const mkt = btn.dataset.newsMarket;
+                    if (mkt === currentNewsMarket) return;
+                    currentNewsMarket = mkt;
+                    localStorage.setItem('news_market', mkt);
+                    newsMarketToggle.querySelectorAll('[data-news-market]').forEach(b => {
+                        b.classList.toggle('active', b.dataset.newsMarket === mkt);
+                    });
+                    // SEC watchlist filings are less frequent than whole-market B3, so default to 7d on US
+                    setNewsPresetDays(mkt === 'US' ? 7 : 1);
+                    if (currentTab === 'market-news') loadTabData('market-news');
+                });
+            });
+        }
+
         if (newsRangeBar) {
             newsRangeBar.querySelectorAll('[data-news-preset]').forEach(btn => {
                 btn.addEventListener('click', () => {
@@ -222,7 +264,25 @@ document.addEventListener('DOMContentLoaded', () => {
         [newsDateFrom, newsDateTo].forEach(inp => {
             if (!inp) return;
             inp.addEventListener('change', () => {
-                if (newsRangeBar) {
+                if (newsMarketToggle) {
+            newsMarketToggle.querySelectorAll('[data-news-market]').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.newsMarket === currentNewsMarket);
+                btn.addEventListener('click', () => {
+                    const mkt = btn.dataset.newsMarket;
+                    if (mkt === currentNewsMarket) return;
+                    currentNewsMarket = mkt;
+                    localStorage.setItem('news_market', mkt);
+                    newsMarketToggle.querySelectorAll('[data-news-market]').forEach(b => {
+                        b.classList.toggle('active', b.dataset.newsMarket === mkt);
+                    });
+                    // SEC watchlist filings are less frequent than whole-market B3, so default to 7d on US
+                    setNewsPresetDays(mkt === 'US' ? 7 : 1);
+                    if (currentTab === 'market-news') loadTabData('market-news');
+                });
+            });
+        }
+
+        if (newsRangeBar) {
                     newsRangeBar.querySelectorAll('[data-news-preset]').forEach(b => b.classList.remove('active'));
                 }
                 if (currentTab === 'market-news') loadTabData('market-news');
@@ -284,7 +344,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (item.instrument && !['stock', 'fii'].includes(item.instrument)) continue;
                     let t = item.reaction && item.reaction.ticker ? item.reaction.ticker : null;
                     if (!t && item.parsedAsset && item.parsedAsset !== '-') {
-                        t = item.instrument === 'fii' ? `${item.parsedAsset}11.SA` : `${item.parsedAsset}3.SA`;
+                        if (currentNewsMarket === 'US') {
+                            t = item.parsedAsset;
+                        } else {
+                            t = item.instrument === 'fii' ? `${item.parsedAsset}11.SA` : `${item.parsedAsset}3.SA`;
+                        }
                     }
                     if (t && !seen.has(t)) {
                         seen.add(t);
@@ -299,7 +363,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     await fetch(`${API_BASE}/news/enrich`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ tickers: tickers.slice(0, 25) }),
+                        body: JSON.stringify({ tickers: tickers.slice(0, 25), market: currentNewsMarket }),
                     });
                     await loadTabData('market-news');
                 } catch (e) {
@@ -684,12 +748,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (tabId === 'market-news') {
             newsShowAll = false;
+            pageSubtitle.textContent = currentNewsMarket === 'US'
+                ? 'Latest US corporate filings (SEC EDGAR — 8-K, 10-Q, 10-K, Form 4, 13D)'
+                : 'Latest corporate and economic announcements (B3)';
+            if (newsMarketToggle) newsMarketToggle.style.display = 'flex';
             if (newsRangeBar) newsRangeBar.style.display = 'flex';
             if (newsTypesDropdown) newsTypesDropdown.style.display = 'inline-block';
             if (newsControlsBar) newsControlsBar.style.display = 'flex';
+            if (newsProventosBtn) newsProventosBtn.style.display = currentNewsMarket === 'BR' ? 'inline-block' : 'none';
             if (manualAssetsSection) manualAssetsSection.style.display = 'none';
             if (exportBtn) exportBtn.style.display = 'none';
         } else {
+            if (newsMarketToggle) newsMarketToggle.style.display = 'none';
             if (newsRangeBar) newsRangeBar.style.display = 'none';
             if (newsTypesDropdown) newsTypesDropdown.style.display = 'none';
             if (newsControlsBar) newsControlsBar.style.display = 'none';
@@ -1743,8 +1813,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? ` <span class="news-inst-tag">${escapeHTML(item.instrument.replace('_', '/').toUpperCase())}</span>`
                     : '';
                 const corrTag = item.is_correction ? ' <span class="news-inst-tag" title="Corrected filing">(C)</span>' : '';
-                const targetTab = (item.instrument === 'fii' || (item.metrics && item.metrics.ticker && item.metrics.ticker.includes('11')))
-                    ? 'br-fiis' : 'br-stocks';
+                const targetTab = (item.market === 'US' || currentNewsMarket === 'US')
+                    ? 'us-stocks'
+                    : ((item.instrument === 'fii' || (item.metrics && item.metrics.ticker && item.metrics.ticker.includes('11')))
+                        ? 'br-fiis' : 'br-stocks');
                 const assetText = escapeHTML(item.parsedAsset || '-');
                 const assetHtml = (item.parsedAsset && item.parsedAsset !== '-')
                     ? `<a href="#" class="news-asset-link" data-asset="${assetText}" data-target-tab="${targetTab}" title="Open ${assetText} in ${targetTab}">${assetText}</a>`
@@ -2026,7 +2098,7 @@ document.addEventListener('DOMContentLoaded', () => {
         drawerBackdrop.style.display = 'flex';
 
         try {
-            const resp = await fetch(`${API_BASE}/news/ticker/${encodeURIComponent(assetRoot)}?days=90`);
+            const resp = await fetch(`${API_BASE}/news/ticker/${encodeURIComponent(assetRoot)}?days=90&market=${encodeURIComponent(currentNewsMarket)}`);
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const hist = await resp.json();
 
@@ -2138,12 +2210,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function buildWatchQuery() {
         const params = new URLSearchParams();
-        const watchParts = [
-            localStorage.getItem('cfg_br') || '',
-            localStorage.getItem('cfg_fiis') || '',
-        ].map(s => s.trim()).filter(Boolean);
-        if (watchParts.length) params.set('watch', watchParts.join(','));
-        if (indexSelect && indexSelect.value) params.set('index', indexSelect.value);
+        params.set('market', currentNewsMarket);
+        if (currentNewsMarket === 'US') {
+            const usParts = [
+                localStorage.getItem('cfg_us') || '',
+                localStorage.getItem('cfg_reits') || '',
+            ].map(s => s.trim()).filter(Boolean);
+            if (usParts.length) params.set('watch', usParts.join(','));
+        } else {
+            const watchParts = [
+                localStorage.getItem('cfg_br') || '',
+                localStorage.getItem('cfg_fiis') || '',
+            ].map(s => s.trim()).filter(Boolean);
+            if (watchParts.length) params.set('watch', watchParts.join(','));
+            if (indexSelect && indexSelect.value) params.set('index', indexSelect.value);
+        }
         return params;
     }
 

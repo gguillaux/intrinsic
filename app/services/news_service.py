@@ -325,7 +325,9 @@ def fetch_and_store_news(
     to_dt = datetime.datetime.combine(end_date, datetime.time.max)
     safe_limit = max(1, min(int(limit or DEFAULT_NEWS_LIMIT), MAX_NEWS_LIMIT))
 
-    query = News.select().where((News.published_at >= from_dt) & (News.published_at <= to_dt))
+    query = News.select().where(
+        (News.market == "BR") & (News.published_at >= from_dt) & (News.published_at <= to_dt)
+    )
 
     cat_list = [c.lower() for c in _parse_csv_param(categories)]
     if cat_list:
@@ -421,38 +423,49 @@ def compute_ticker_news_stats(
 def get_ticker_news_history(
     root: str,
     days: int = 90,
+    market: str = "BR",
     fetch_prices_fn=_fetch_closes_batch,
 ) -> Dict[str, Any]:
     """
-    Returns the last `days` of filings for a 4-char ticker root along with
-    category stats, filing-burst flag, cached metrics, and a daily price sparkline.
+    Returns the last `days` of filings for a ticker (B3 4-char root or US ticker)
+    along with category stats, filing-burst flag, cached metrics, and a daily
+    price sparkline.
     """
-    norm_root = extract_ticker_root(root)
+    mkt = (market or "BR").strip().upper()
+    norm_root = (root or "").strip().upper().replace(".", "-") if mkt == "US" else extract_ticker_root(root)
     safe_days = max(7, min(int(days or 90), 365))
     today = datetime.date.today()
     start_date = today - datetime.timedelta(days=safe_days)
     start_dt = datetime.datetime.combine(start_date, datetime.time.min)
 
-    backfill_parsed_news(limit=2000)
+    if mkt == "BR":
+        backfill_parsed_news(limit=2000)
 
     rows = list(
         News.select()
-        .where((News.asset == norm_root) & (News.published_at >= start_dt))
+        .where((News.market == mkt) & (News.asset == norm_root) & (News.published_at >= start_dt))
         .order_by(News.published_at.desc())
         .limit(200)
         .dicts()
     )
-    for row in rows:
-        if row.get("category") is None:
-            row.update(_enrich_title(row.get("title", "")))
+    if mkt == "BR":
+        for row in rows:
+            if row.get("category") is None:
+                row.update(_enrich_title(row.get("title", "")))
+        attach_metrics_context(rows)
+    else:
+        from .sec_news_service import _attach_us_metrics
+        _attach_us_metrics(rows)
 
-    attach_metrics_context(rows)
     stats = compute_ticker_news_stats(rows, days=safe_days, today=today)
 
     metrics = rows[0].get("metrics") if rows else None
     instrument = rows[0].get("instrument") if rows else "stock"
-    sample_row = {"asset": norm_root, "instrument": instrument, "metrics": metrics}
-    candidates = _resolve_candidate_tickers(sample_row, {})
+    if mkt == "US":
+        candidates = [norm_root] if norm_root else []
+    else:
+        sample_row = {"asset": norm_root, "instrument": instrument, "metrics": metrics}
+        candidates = _resolve_candidate_tickers(sample_row, {})
 
     resolved_ticker: Optional[str] = metrics.get("ticker") if isinstance(metrics, dict) else None
     prices: List[Dict[str, Any]] = []

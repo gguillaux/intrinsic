@@ -64,7 +64,7 @@ def test_ticker_history_endpoint(mock_hist):
     client = TestClient(app)
     resp = client.get("/api/news/ticker/DIRR3.SA?days=90")
     assert resp.status_code == 200
-    mock_hist.assert_called_once_with(root="DIRR3.SA", days=90)
+    mock_hist.assert_called_once_with(root="DIRR3.SA", days=90, market="BR")
     body = resp.json()
     assert body["filing_burst"] is True
     assert body["ticker"] == "DIRR3.SA"
