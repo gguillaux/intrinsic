@@ -1413,3 +1413,125 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     background: rgba(0, 255, 159, 0.12);
     vertical-align: middle;
 }
+
+/* --- Global Config: Excel-like 4-Column Ticker Sheet --- */
+.settings-modal-wide {
+    width: min(860px, 95vw) !important;
+    max-width: 95vw !important;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+.ticker-sheet-hint {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.65rem;
+}
+.ticker-sheet-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin-bottom: 1rem;
+}
+@media (max-width: 720px) {
+    .ticker-sheet-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+.ticker-col {
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.ticker-col-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0.4rem 0.5rem;
+    background: var(--bg-surface-hover);
+    border-bottom: 1px solid var(--border);
+    gap: 0.25rem;
+}
+.ticker-col-title {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--accent, #ff9900);
+    white-space: nowrap;
+}
+.ticker-col-count {
+    display: inline-block;
+    font-size: 0.68rem;
+    padding: 0.02rem 0.3rem;
+    margin-left: 0.2rem;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+}
+.ticker-col-actions {
+    display: flex;
+    gap: 0.15rem;
+}
+.ticker-col-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    cursor: pointer;
+    padding: 0.08rem 0.22rem;
+    font-family: inherit;
+}
+.ticker-col-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--border);
+}
+.ticker-col-cells {
+    height: 220px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+.ticker-cell-row {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+.ticker-cell-row:focus-within {
+    background: rgba(0, 255, 159, 0.06);
+}
+.ticker-row-num {
+    width: 24px;
+    text-align: right;
+    padding-right: 0.35rem;
+    font-size: 0.66rem;
+    color: var(--text-secondary);
+    user-select: none;
+    flex-shrink: 0;
+}
+.ticker-cell-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.8rem;
+    padding: 0.26rem 0.3rem;
+    outline: none;
+}
+.ticker-row-del {
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: 0.85rem;
+    padding: 0 0.35rem;
+    opacity: 0;
+    transition: opacity 0.12s;
+}
+.ticker-cell-row:hover .ticker-row-del,
+.ticker-cell-row:focus-within .ticker-row-del {
+    opacity: 1;
+}
+.ticker-row-del:hover {
+    color: #ff5555;
+}

@@ -402,21 +402,207 @@ document.addEventListener('DOMContentLoaded', () => {
             const settingsSave = document.getElementById('settings-save');
             const settingsCancel = document.getElementById('settings-cancel');
             const clearCacheBtn = document.getElementById('clear-cache-btn');
-            const cBr = document.getElementById('config-br-stocks');
-            const cUs = document.getElementById('config-us-stocks');
-            const cFiis = document.getElementById('config-br-fiis');
-            const cReits = document.getElementById('config-us-reits');
             const cCache = document.getElementById('config-cache-hours');
             const cNtnb = document.getElementById('config-ntnb');
             const cSpread = document.getElementById('config-spread');
             const cIpca = document.getElementById('config-ipca');
             const cSelic = document.getElementById('config-selic');
 
+            // --- Excel-like 4-column Ticker Sheet ---
+            const SHEET_COLS = ['cfg_br', 'cfg_us', 'cfg_fiis', 'cfg_reits'];
+            const SHEET_PLACEHOLDERS = {
+                cfg_br: 'PETR4',
+                cfg_us: 'AAPL',
+                cfg_fiis: 'HGLG11',
+                cfg_reits: 'O',
+            };
+            const sheetData = { cfg_br: [], cfg_us: [], cfg_fiis: [], cfg_reits: [] };
+
+            function parseCsvTickers(raw) {
+                if (!raw) return [];
+                const seen = new Set();
+                const out = [];
+                raw.split(/[\r\n,;\t]+/).forEach(tok => {
+                    const clean = tok.trim().toUpperCase();
+                    if (clean && !seen.has(clean)) {
+                        seen.add(clean);
+                        out.push(clean);
+                    }
+                });
+                return out;
+            }
+
+            function renderSheetColumn(cfgKey, focusIdx = null) {
+                const container = document.querySelector(`[data-cells-for="${cfgKey}"]`);
+                const countEl = document.querySelector(`[data-count-for="${cfgKey}"]`);
+                if (!container) return;
+
+                const vals = sheetData[cfgKey];
+                const nonEmpty = vals.filter(v => v.trim() !== '');
+                if (countEl) countEl.textContent = String(nonEmpty.length);
+
+                // Always keep one trailing blank row for quick typing/pasting
+                if (vals.length === 0 || vals[vals.length - 1].trim() !== '') {
+                    vals.push('');
+                }
+
+                container.innerHTML = '';
+                const colIdx = SHEET_COLS.indexOf(cfgKey);
+
+                vals.forEach((val, rowIdx) => {
+                    const row = document.createElement('div');
+                    row.className = 'ticker-cell-row';
+
+                    const num = document.createElement('span');
+                    num.className = 'ticker-row-num';
+                    num.textContent = String(rowIdx + 1);
+
+                    const inp = document.createElement('input');
+                    inp.type = 'text';
+                    inp.className = 'ticker-cell-input';
+                    inp.value = val;
+                    inp.placeholder = rowIdx === vals.length - 1 ? SHEET_PLACEHOLDERS[cfgKey] : '';
+                    inp.dataset.cfgKey = cfgKey;
+                    inp.dataset.rowIdx = String(rowIdx);
+
+                    inp.addEventListener('input', () => {
+                        const upper = inp.value.toUpperCase();
+                        if (inp.value !== upper) {
+                            const pos = inp.selectionStart;
+                            inp.value = upper;
+                            inp.setSelectionRange(pos, pos);
+                        }
+                        sheetData[cfgKey][rowIdx] = upper.trim();
+                        if (countEl) {
+                            countEl.textContent = String(sheetData[cfgKey].filter(v => v.trim() !== '').length);
+                        }
+                        // Auto-append a fresh blank row as soon as the user types in the last row
+                        if (rowIdx === sheetData[cfgKey].length - 1 && upper.trim() !== '') {
+                            sheetData[cfgKey].push('');
+                            renderSheetColumn(cfgKey, rowIdx);
+                            const nextInp = container.querySelector(`input[data-row-idx="${rowIdx}"]`);
+                            if (nextInp) {
+                                nextInp.focus();
+                                nextInp.setSelectionRange(nextInp.value.length, nextInp.value.length);
+                            }
+                        }
+                    });
+
+                    inp.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            if (rowIdx === sheetData[cfgKey].length - 1 && sheetData[cfgKey][rowIdx].trim() !== '') {
+                                sheetData[cfgKey].push('');
+                                renderSheetColumn(cfgKey, rowIdx + 1);
+                            } else {
+                                const target = container.querySelector(`input[data-row-idx="${rowIdx + 1}"]`);
+                                if (target) target.focus();
+                            }
+                        } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            const target = container.querySelector(`input[data-row-idx="${rowIdx - 1}"]`);
+                            if (target) target.focus();
+                        } else if (e.key === 'Backspace' && inp.value === '' && sheetData[cfgKey].length > 1) {
+                            e.preventDefault();
+                            sheetData[cfgKey].splice(rowIdx, 1);
+                            renderSheetColumn(cfgKey, Math.max(0, rowIdx - 1));
+                        }
+                    });
+
+                    // Excel / Google Sheets multi-row (and multi-column!) paste handler
+                    inp.addEventListener('paste', (e) => {
+                        const clip = (e.clipboardData || window.clipboardData).getData('text');
+                        if (!clip) return;
+                        const hasMulti = /[\r\n\t,;]/.test(clip);
+                        if (!hasMulti) return;
+                        e.preventDefault();
+
+                        const lines = clip.split(/\r?\n/).filter(l => l.trim() !== '');
+                        // Detect multi-column tab-separated Excel block
+                        const isMultiCol = lines.some(l => l.includes('\t'));
+                        if (isMultiCol) {
+                            lines.forEach((line, offset) => {
+                                const cells = line.split('\t');
+                                cells.forEach((cellVal, cOff) => {
+                                    const targetCol = SHEET_COLS[colIdx + cOff];
+                                    const clean = cellVal.trim().toUpperCase();
+                                    if (!targetCol || !clean) return;
+                                    const arr = sheetData[targetCol];
+                                    const idx = rowIdx + offset;
+                                    while (arr.length <= idx) arr.push('');
+                                    arr[idx] = clean;
+                                });
+                            });
+                            SHEET_COLS.forEach(k => {
+                                sheetData[k] = parseCsvTickers(sheetData[k].join(','));
+                                renderSheetColumn(k);
+                            });
+                            return;
+                        }
+
+                        // Single column paste (newlines, commas, or semicolons)
+                        const tokens = clip.split(/[\r\n,;]+/).map(t => t.trim().toUpperCase()).filter(Boolean);
+                        if (!tokens.length) return;
+                        const existingBefore = sheetData[cfgKey].slice(0, rowIdx).filter(Boolean);
+                        const existingAfter = sheetData[cfgKey].slice(rowIdx + 1).filter(Boolean);
+                        sheetData[cfgKey] = parseCsvTickers([...existingBefore, ...tokens, ...existingAfter].join(','));
+                        renderSheetColumn(cfgKey, Math.min(rowIdx + tokens.length, sheetData[cfgKey].length - 1));
+                    });
+
+                    const del = document.createElement('button');
+                    del.type = 'button';
+                    del.className = 'ticker-row-del';
+                    del.textContent = '×';
+                    del.title = 'Remove row';
+                    del.tabIndex = -1;
+                    del.addEventListener('click', () => {
+                        sheetData[cfgKey].splice(rowIdx, 1);
+                        renderSheetColumn(cfgKey);
+                    });
+
+                    row.appendChild(num);
+                    row.appendChild(inp);
+                    if (val.trim() !== '') row.appendChild(del);
+                    container.appendChild(row);
+                });
+
+                if (focusIdx != null) {
+                    const target = container.querySelector(`input[data-row-idx="${focusIdx}"]`);
+                    if (target) target.focus();
+                }
+            }
+
+            // Column header actions: Sort A-Z, Copy for Excel, Clear
+            document.querySelectorAll('.ticker-col').forEach(colEl => {
+                const cfgKey = colEl.dataset.cfgKey;
+                colEl.querySelectorAll('.ticker-col-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        const action = btn.dataset.action;
+                        if (action === 'sort') {
+                            sheetData[cfgKey] = parseCsvTickers(sheetData[cfgKey].join(',')).sort();
+                            renderSheetColumn(cfgKey);
+                        } else if (action === 'copy') {
+                            const text = parseCsvTickers(sheetData[cfgKey].join(',')).join('\n');
+                            if (navigator.clipboard && text) {
+                                navigator.clipboard.writeText(text).then(() => {
+                                    const orig = btn.textContent;
+                                    btn.textContent = '✓';
+                                    setTimeout(() => { btn.textContent = orig; }, 900);
+                                }).catch(() => {});
+                            }
+                        } else if (action === 'clear') {
+                            sheetData[cfgKey] = [];
+                            renderSheetColumn(cfgKey, 0);
+                        }
+                    });
+                });
+            });
+
             settingsBtn.addEventListener('click', () => {
-                cBr.value = localStorage.getItem('cfg_br') || '';
-                cUs.value = localStorage.getItem('cfg_us') || '';
-                cFiis.value = localStorage.getItem('cfg_fiis') || '';
-                cReits.value = localStorage.getItem('cfg_reits') || '';
+                SHEET_COLS.forEach(k => {
+                    sheetData[k] = parseCsvTickers(localStorage.getItem(k) || '');
+                    renderSheetColumn(k);
+                });
                 cCache.value = localStorage.getItem('cfg_cache_hours') || '24';
                 cNtnb.value = localStorage.getItem('cfg_ntnb') || '';
                 cSpread.value = localStorage.getItem('cfg_spread') || '';
@@ -441,10 +627,10 @@ document.addEventListener('DOMContentLoaded', () => {
             settingsCancel.addEventListener('click', () => settingsModal.style.display = 'none');
             
             settingsSave.addEventListener('click', () => {
-                localStorage.setItem('cfg_br', cBr.value.trim());
-                localStorage.setItem('cfg_us', cUs.value.trim());
-                localStorage.setItem('cfg_fiis', cFiis.value.trim());
-                localStorage.setItem('cfg_reits', cReits.value.trim());
+                SHEET_COLS.forEach(k => {
+                    const cleaned = parseCsvTickers(sheetData[k].join(','));
+                    localStorage.setItem(k, cleaned.join(', '));
+                });
                 localStorage.setItem('cfg_ntnb', cNtnb.value.trim());
                 localStorage.setItem('cfg_spread', cSpread.value.trim());
                 localStorage.setItem('cfg_ipca', cIpca.value.trim());

@@ -185,20 +185,58 @@
 
     <!-- Settings Modal -->
     <div id="settings-modal" class="settings-modal-overlay">
-        <div class="settings-modal-panel">
+        <div class="settings-modal-panel settings-modal-wide">
             <h3>[ GLOBAL CONFIGURATION ]</h3>
-            
-            <label class="settings-field-label">Default BR Stocks</label>
-            <input type="text" id="config-br-stocks" class="settings-field-input mb-sm" placeholder="Leave empty for Index Fallback">
 
-            <label class="settings-field-label">Default US Stocks</label>
-            <input type="text" id="config-us-stocks" class="settings-field-input mb-md" placeholder="AAPL, MSFT...">
-
-            <label class="settings-field-label">Default BR FIIs</label>
-            <input type="text" id="config-br-fiis" class="settings-field-input mb-md" placeholder="MXRF11.SA...">
-
-            <label class="settings-field-label">Default US REITs</label>
-            <input type="text" id="config-us-reits" class="settings-field-input mb-md" placeholder="O, SPG...">
+            <div class="ticker-sheet-hint">
+                Paste an Excel/Sheets column directly into any cell, or type one ticker per row (<code>Enter</code>/<code>↓</code> next row · <code>↑</code> prev · <code>Backspace</code> on empty deletes row).
+            </div>
+            <div id="ticker-sheet-grid" class="ticker-sheet-grid">
+                <div class="ticker-col" data-cfg-key="cfg_br">
+                    <div class="ticker-col-header">
+                        <span class="ticker-col-title">BR Stocks <span class="ticker-col-count" data-count-for="cfg_br">0</span></span>
+                        <div class="ticker-col-actions">
+                            <button type="button" class="ticker-col-btn" data-action="sort" title="Sort A–Z">↑↓</button>
+                            <button type="button" class="ticker-col-btn" data-action="copy" title="Copy column (Excel format)">📋</button>
+                            <button type="button" class="ticker-col-btn" data-action="clear" title="Clear column">✕</button>
+                        </div>
+                    </div>
+                    <div class="ticker-col-cells" data-cells-for="cfg_br"></div>
+                </div>
+                <div class="ticker-col" data-cfg-key="cfg_us">
+                    <div class="ticker-col-header">
+                        <span class="ticker-col-title">US Stocks <span class="ticker-col-count" data-count-for="cfg_us">0</span></span>
+                        <div class="ticker-col-actions">
+                            <button type="button" class="ticker-col-btn" data-action="sort" title="Sort A–Z">↑↓</button>
+                            <button type="button" class="ticker-col-btn" data-action="copy" title="Copy column (Excel format)">📋</button>
+                            <button type="button" class="ticker-col-btn" data-action="clear" title="Clear column">✕</button>
+                        </div>
+                    </div>
+                    <div class="ticker-col-cells" data-cells-for="cfg_us"></div>
+                </div>
+                <div class="ticker-col" data-cfg-key="cfg_fiis">
+                    <div class="ticker-col-header">
+                        <span class="ticker-col-title">BR FIIs <span class="ticker-col-count" data-count-for="cfg_fiis">0</span></span>
+                        <div class="ticker-col-actions">
+                            <button type="button" class="ticker-col-btn" data-action="sort" title="Sort A–Z">↑↓</button>
+                            <button type="button" class="ticker-col-btn" data-action="copy" title="Copy column (Excel format)">📋</button>
+                            <button type="button" class="ticker-col-btn" data-action="clear" title="Clear column">✕</button>
+                        </div>
+                    </div>
+                    <div class="ticker-col-cells" data-cells-for="cfg_fiis"></div>
+                </div>
+                <div class="ticker-col" data-cfg-key="cfg_reits">
+                    <div class="ticker-col-header">
+                        <span class="ticker-col-title">US REITs <span class="ticker-col-count" data-count-for="cfg_reits">0</span></span>
+                        <div class="ticker-col-actions">
+                            <button type="button" class="ticker-col-btn" data-action="sort" title="Sort A–Z">↑↓</button>
+                            <button type="button" class="ticker-col-btn" data-action="copy" title="Copy column (Excel format)">📋</button>
+                            <button type="button" class="ticker-col-btn" data-action="clear" title="Clear column">✕</button>
+                        </div>
+                    </div>
+                    <div class="ticker-col-cells" data-cells-for="cfg_reits"></div>
+                </div>
+            </div>
 
             <label class="settings-field-label">Cache Expiration (Hours)</label>
             <input type="number" id="config-cache-hours" class="settings-field-input mb-md" placeholder="24" min="1" max="720">
