@@ -143,7 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (tabId === 'us-reits') {
             const devConf = localStorage.getItem('cfg_reits');
-            return devConf ? `/stocks/us?tickers=${devConf}` : `/reits/us`;
+            return devConf ? `/reits/us?tickers=${devConf}` : `/reits/us`;
         }
         if (tabId === 'market-news') {
             const params = new URLSearchParams();
@@ -520,7 +520,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let headers = [];
 
         if (type === 'stock') {
-            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "PEG Source", "EPS CAGR (%)", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Debt/EBIT", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Magic Rank", "Magic Variant"];
+            headers = ["Rank", "Ticker", "Name", "Price", "PEG", "PEG Source", "EPS CAGR (%)", "P/FCF", "P/E", "P/A", "EPS", "E/P (%)", "Net Debt/EBITDA", "ROIC (%)", "ROE (%)", "Net Margin (%)", "Dividend Yield (%)", "Magic Rank", "Magic Variant"];
         } else if (type === 'reit') {
             if (currentTab === 'br-fiis') {
                 headers = ["Rank", "Ticker", "Name", "Segmento", "Price", "Ceiling Price", "Dividend Yield (%)", "FFO Yield (%)", "P/VP", "Div. CAGR (3y) (%)", "Min 52W", "Max 52W", "Val. (12M) (%)", "VP/Cota", "Liquidez (R$)", "Vacância (%)", "Sharpe Ratio"];
@@ -1516,7 +1516,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <th data-sort="p_a">P/A${getIcon('p_a')}</th>
                 <th data-sort="eps">EPS${getIcon('eps')}</th>
                 <th data-sort="earnings_yield" title="Earnings Yield (EPS / Price)">E/P (%)${getIcon('earnings_yield')}</th>
-                <th data-sort="debt_ebit">Debt/EBIT${getIcon('debt_ebit')}</th>
+                <th data-sort="debt_ebit" title="Net Debt / EBITDA">Net Debt/EBITDA${getIcon('debt_ebit')}</th>
                 <th data-sort="roic">ROIC${getIcon('roic')}</th>
                 <th data-sort="roe">ROE${getIcon('roe')}</th>
                 <th data-sort="net_margin">Net Mrg${getIcon('net_margin')}</th>
@@ -1724,21 +1724,33 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    let _sortClickTimer = null;
+
     function attachSortListeners() {
         const headers = document.querySelectorAll('th[data-sort]');
         headers.forEach(th => {
             th.style.cursor = 'pointer';
             th.addEventListener('click', () => {
+                if (_sortClickTimer) clearTimeout(_sortClickTimer);
                 const column = th.dataset.sort;
-                if (currentSort.column === column) {
-                    currentSort.asc = !currentSort.asc;
-                } else {
-                    currentSort.column = column;
-                    currentSort.asc = true;
+                _sortClickTimer = setTimeout(() => {
+                    _sortClickTimer = null;
+                    if (currentSort.column === column) {
+                        currentSort.asc = !currentSort.asc;
+                    } else {
+                        currentSort.column = column;
+                        currentSort.asc = true;
+                    }
+                    sortData();
+                    renderTableHeaders(TAB_CONFIG[currentTab].type);
+                    renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+                }, 220);
+            });
+            th.addEventListener('dblclick', () => {
+                if (_sortClickTimer) {
+                    clearTimeout(_sortClickTimer);
+                    _sortClickTimer = null;
                 }
-                sortData();
-                renderTableHeaders(TAB_CONFIG[currentTab].type);
-                renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
             });
         });
     }

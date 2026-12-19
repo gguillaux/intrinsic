@@ -20,6 +20,7 @@ class StockMetrics:
     eps: Optional[float] = None
     debt_ebit: Optional[float] = None
     roic: Optional[float] = None
+    roa: Optional[float] = None
     roe: Optional[float] = None
     net_margin: Optional[float] = None
     peg: Optional[float] = None
@@ -62,6 +63,7 @@ class StockMetrics:
     rank_score: Optional[float] = None
     final_rank: Optional[int] = None
     ceiling_price: Optional[float] = None
+    volatility_1y: Optional[float] = None
     sharpe_ratio: Optional[float] = None
 
     def to_dict(self) -> Dict[str, Any]:

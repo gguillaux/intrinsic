@@ -47,10 +47,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Intrinsic Valuation API", version="3.0.0", lifespan=lifespan)
 
-# Allow CORS for local frontend
+# Allow CORS for local frontend (override with comma-separated CORS_ORIGINS env var)
+_cors_raw = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000",
+)
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -66,3 +72,7 @@ if os.path.exists(assets_dir):
 @app.get("/")
 def read_root():
     return {"status": "ok", "message": "Welcome to Intrinsic Valuation API"}
+
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "db_open": not db.is_closed()}

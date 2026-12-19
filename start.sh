@@ -15,11 +15,6 @@ sleep 1
 cd "$(dirname "$0")"
 source venv/bin/activate
 
-# Auto cache-bust app.js with content hash (R10)
-HASH=$(md5sum frontend/app.js | cut -c1-8)
-sed -i "s/app\.js?v=[a-z0-9]*/app.js?v=${HASH}/" frontend/index.html
-echo "Cache-busted app.js → v=${HASH}"
-
 # Start Backend
 echo "Starting Backend (uvicorn) on port 8000..."
 uvicorn app.main:app --host 0.0.0.0 --port 8000 &

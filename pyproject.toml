@@ -1,0 +1,19 @@
+[project]
+name = "intrinsic"
+version = "3.0.0"
+description = "Intrinsic Valuation API & Dashboard for B3 and US markets"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = ["venv", ".venv", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
