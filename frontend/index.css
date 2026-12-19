@@ -1535,3 +1535,14 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
 .ticker-row-del:hover {
     color: #ff5555;
 }
+.ticker-col-title {
+    cursor: pointer;
+    user-select: none;
+}
+.ticker-col-title:hover {
+    text-decoration: underline;
+}
+.ticker-sort-ind {
+    font-size: 0.65rem;
+    color: var(--text-primary);
+}

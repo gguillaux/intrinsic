@@ -89,6 +89,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const manualAssetsTextarea = document.getElementById('manual-assets-textarea');
 
     let currentTab = 'br-stocks';
+    let originalColKeys = [];
     let currentData = [];
     let currentSort = { column: null, asc: true };
     let currentNewsType = '';
@@ -417,6 +418,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 cfg_reits: 'O',
             };
             const sheetData = { cfg_br: [], cfg_us: [], cfg_fiis: [], cfg_reits: [] };
+            const sheetSortDir = { cfg_br: null, cfg_us: null, cfg_fiis: null, cfg_reits: null }; // 'asc' | 'desc' | null
 
             function parseCsvTickers(raw) {
                 if (!raw) return [];
@@ -572,15 +574,37 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            // Column header actions: Sort A-Z, Copy for Excel, Clear
+            function toggleSheetSort(cfgKey) {
+                const nextDir = sheetSortDir[cfgKey] === 'asc' ? 'desc' : 'asc';
+                sheetSortDir[cfgKey] = nextDir;
+                const sorted = parseCsvTickers(sheetData[cfgKey].join(',')).sort((a, b) =>
+                    nextDir === 'asc' ? a.localeCompare(b) : b.localeCompare(a)
+                );
+                sheetData[cfgKey] = sorted;
+                const colEl = document.querySelector(`.ticker-col[data-cfg-key="${cfgKey}"]`);
+                if (colEl) {
+                    const ind = colEl.querySelector('.ticker-sort-ind');
+                    if (ind) ind.textContent = nextDir === 'asc' ? ' ▲' : ' ▼';
+                }
+                renderSheetColumn(cfgKey);
+            }
+
+            // Column header click (category name) + action buttons: Sort A-Z/Z-A, Copy, Clear
             document.querySelectorAll('.ticker-col').forEach(colEl => {
                 const cfgKey = colEl.dataset.cfgKey;
+                const titleEl = colEl.querySelector('.ticker-col-title');
+                if (titleEl) {
+                    titleEl.title = 'Click to sort A–Z / Z–A';
+                    const ind = document.createElement('span');
+                    ind.className = 'ticker-sort-ind';
+                    titleEl.appendChild(ind);
+                    titleEl.addEventListener('click', () => toggleSheetSort(cfgKey));
+                }
                 colEl.querySelectorAll('.ticker-col-btn').forEach(btn => {
                     btn.addEventListener('click', () => {
                         const action = btn.dataset.action;
                         if (action === 'sort') {
-                            sheetData[cfgKey] = parseCsvTickers(sheetData[cfgKey].join(',')).sort();
-                            renderSheetColumn(cfgKey);
+                            toggleSheetSort(cfgKey);
                         } else if (action === 'copy') {
                             const text = parseCsvTickers(sheetData[cfgKey].join(',')).join('\n');
                             if (navigator.clipboard && text) {
@@ -592,6 +616,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             }
                         } else if (action === 'clear') {
                             sheetData[cfgKey] = [];
+                            sheetSortDir[cfgKey] = null;
+                            const ind = colEl.querySelector('.ticker-sort-ind');
+                            if (ind) ind.textContent = '';
                             renderSheetColumn(cfgKey, 0);
                         }
                     });
@@ -1821,7 +1848,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- Column drag & reorder (persisted per tab in localStorage) ---
-    let originalColKeys = [];
 
     const colOrderStorageKey = () => `col_order_${currentTab}`;
 
