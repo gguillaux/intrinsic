@@ -1137,3 +1137,42 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: var(--accent, #ff9900);
     margin-left: 0.25rem;
 }
+
+/* --- Market News Feed: Date Range & Multi-Select Types --- */
+.news-range-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+.news-date-range-input {
+    width: 132px;
+    padding: 0.25rem 0.4rem;
+    font-size: 0.78rem;
+}
+.news-types-dropdown {
+    position: relative;
+}
+.news-types-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 200;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    min-width: 210px;
+    padding: 0.6rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
+.news-types-menu label {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.8rem;
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+}

@@ -70,18 +70,29 @@
                 </div>
                 
                 <div class="filters-container" id="filters-container">
-                    <input type="text" id="news-date-picker" class="date-input" placeholder="DD/MM/YYYY" style="display: none; width: 140px; text-align: center;">
-                    <select id="news-type-filter" class="index-select" style="display: none; width: 180px; text-align: center; margin-left: 0.5rem; background: var(--bg-surface-hover); color: var(--text-primary); border: 1px solid var(--border);">
-                        <option value="">All Types</option>
-                        <option value="Fato Relevante">Fato Relevante</option>
-                        <option value="Aviso aos Acionistas">Aviso aos Acionistas</option>
-                        <option value="Comunicado ao Mercado">Comunicado ao Mercado</option>
-                        <option value="Informe Mensal">Informe Mensal</option>
-                        <option value="Informe Trimestral">Informe Trimestral</option>
-                        <option value="Regulamento">Regulamento</option>
-                        <option value="Ata">Ata</option>
-                        <option value="Assembleia">Assembleia</option>
-                    </select>
+                    <div id="news-range-bar" class="news-range-bar" style="display: none;">
+                        <button type="button" class="news-filter-pill active" data-news-preset="1">Today</button>
+                        <button type="button" class="news-filter-pill" data-news-preset="7">7d</button>
+                        <button type="button" class="news-filter-pill" data-news-preset="30">30d</button>
+                        <input type="date" id="news-date-from" class="date-input news-date-range-input" title="Start date">
+                        <span style="color: var(--text-secondary);">→</span>
+                        <input type="date" id="news-date-to" class="date-input news-date-range-input" title="End date">
+                    </div>
+                    <div id="news-types-dropdown" class="news-types-dropdown" style="display: none;">
+                        <button type="button" id="news-types-btn" class="news-filter-pill active">All Types ▾</button>
+                        <div id="news-types-menu" class="news-types-menu" style="display: none;">
+                            <label><input type="checkbox" value="Fato Relevante"> Fato Relevante</label>
+                            <label><input type="checkbox" value="Aviso aos Acionistas"> Aviso aos Acionistas</label>
+                            <label><input type="checkbox" value="Aviso aos Cotistas"> Aviso aos Cotistas</label>
+                            <label><input type="checkbox" value="Comunicado ao Mercado"> Comunicado ao Mercado</label>
+                            <label><input type="checkbox" value="Informe Mensal"> Informe Mensal</label>
+                            <label><input type="checkbox" value="Informe Trimestral"> Informe Trimestral</label>
+                            <label><input type="checkbox" value="Regulamento"> Regulamento</label>
+                            <label><input type="checkbox" value="Ata"> Ata</label>
+                            <label><input type="checkbox" value="Assembleia"> Assembleia</label>
+                            <button type="button" id="news-types-clear" class="news-filter-pill" style="width:100%; margin-top:0.35rem;">Clear</button>
+                        </div>
+                    </div>
                     <div id="news-controls-bar" class="news-controls-bar" style="display: none;">
                         <button type="button" id="news-watch-toggle" class="news-filter-pill" title="Show only tickers in your configured lists or active index">★ My Assets</button>
                         <button type="button" class="news-filter-pill active" data-news-cat="material" title="Fato Relevante, M&A, OPA, buybacks, RJ">🔴 Material</button>

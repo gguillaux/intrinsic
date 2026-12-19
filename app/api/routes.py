@@ -1,7 +1,7 @@
 import os
 import logging
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
@@ -146,11 +146,28 @@ def get_us_reits(tickers: Optional[str] = None):
 @router.get("/news")
 async def get_news(
     date: Optional[str] = None,
+    from_date: Optional[str] = Query(default=None, alias="from"),
+    to_date: Optional[str] = Query(default=None, alias="to"),
+    categories: Optional[str] = None,
+    types: Optional[str] = None,
+    tickers: Optional[str] = None,
     watch: Optional[str] = None,
     index: Optional[str] = None,
     include_reaction: bool = True,
+    limit: int = 200,
 ):
-    return fetch_and_store_news(date, watch=watch, index=index, include_reaction=include_reaction)
+    return fetch_and_store_news(
+        target_date_str=date,
+        watch=watch,
+        index=index,
+        include_reaction=include_reaction,
+        from_date_str=from_date,
+        to_date_str=to_date,
+        categories=categories,
+        types=types,
+        tickers=tickers,
+        limit=limit,
+    )
 
 
 class NewsEnrichRequest(BaseModel):

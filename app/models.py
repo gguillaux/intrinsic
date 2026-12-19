@@ -39,3 +39,7 @@ class ParsedMetricsCache(BaseModel):
     ticker = CharField(unique=True)
     data = TextField()
     last_updated = DateTimeField(default=datetime.datetime.now)
+
+class NewsFetchLog(BaseModel):
+    fetch_date = CharField(unique=True)  # 'YYYY-MM-DD'
+    fetched_at = DateTimeField(default=datetime.datetime.now)

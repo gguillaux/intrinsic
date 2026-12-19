@@ -19,13 +19,42 @@ document.addEventListener('DOMContentLoaded', () => {
     const aboutSection = document.getElementById('about-section');
     const aboutContent = document.getElementById('about-content');
     const filtersContainer = document.getElementById('filters-container');
-    const newsDatePicker = document.getElementById('news-date-picker');
-    const newsTypeFilter = document.getElementById('news-type-filter');
+    const newsRangeBar = document.getElementById('news-range-bar');
+    const newsDateFrom = document.getElementById('news-date-from');
+    const newsDateTo = document.getElementById('news-date-to');
+    const newsTypesDropdown = document.getElementById('news-types-dropdown');
+    const newsTypesBtn = document.getElementById('news-types-btn');
+    const newsTypesMenu = document.getElementById('news-types-menu');
+    const newsTypesClear = document.getElementById('news-types-clear');
     const newsControlsBar = document.getElementById('news-controls-bar');
     const newsWatchToggle = document.getElementById('news-watch-toggle');
     const newsEnrichBtn = document.getElementById('news-enrich-btn');
     let newsWatchOnly = localStorage.getItem('news_watch_only') === 'true';
     const activeNewsCategories = new Set(['material', 'proventos', 'routine', 'other']);
+    const selectedNewsTypes = new Set();
+    let newsShowAll = false;
+    const NEWS_PAGE_SIZE = 200;
+
+    function formatIsoDate(d) {
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    function setNewsPresetDays(days) {
+        const end = new Date();
+        const start = new Date();
+        start.setDate(end.getDate() - (days - 1));
+        if (newsDateFrom) newsDateFrom.value = formatIsoDate(start);
+        if (newsDateTo) newsDateTo.value = formatIsoDate(end);
+        if (newsRangeBar) {
+            newsRangeBar.querySelectorAll('[data-news-preset]').forEach(btn => {
+                btn.classList.toggle('active', Number(btn.dataset.newsPreset) === days);
+            });
+        }
+    }
+    setNewsPresetDays(1);
     const themeToggleBtn = document.getElementById('theme-toggle-btn');
     const viewToggleBtn = document.getElementById('view-toggle-btn');
     const valuationGrid = document.getElementById('valuation-grid');
@@ -34,13 +63,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const manualAssetsCheckbox = document.getElementById('manual-assets-checkbox');
     const manualAssetsContainer = document.getElementById('manual-assets-input-container');
     const manualAssetsTextarea = document.getElementById('manual-assets-textarea');
-
-    if (newsDatePicker) {
-        flatpickr(newsDatePicker, {
-            dateFormat: "d/m/Y",
-            allowInput: true
-        });
-    }
 
     let currentTab = 'br-stocks';
     let currentData = [];
@@ -101,17 +123,17 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (tabId === 'market-news') {
             const params = new URLSearchParams();
-            const dateVal = newsDatePicker.value.trim();
-            if (dateVal) {
-                if (dateVal.includes('-')) {
-                    params.set('date', dateVal);
-                } else {
-                    const parts = dateVal.split('/');
-                    if (parts.length === 3) {
-                        params.set('date', `${parts[2]}-${parts[1]}-${parts[0]}`);
-                    }
-                }
+            const fromVal = newsDateFrom ? newsDateFrom.value.trim() : '';
+            const toVal = newsDateTo ? newsDateTo.value.trim() : '';
+            if (fromVal) params.set('from', fromVal);
+            if (toVal) params.set('to', toVal);
+            if (activeNewsCategories.size > 0 && activeNewsCategories.size < 4) {
+                params.set('categories', Array.from(activeNewsCategories).join(','));
             }
+            if (selectedNewsTypes.size > 0) {
+                params.set('types', Array.from(selectedNewsTypes).join(','));
+            }
+            params.set('limit', '500');
             const watchParts = [
                 localStorage.getItem('cfg_br') || '',
                 localStorage.getItem('cfg_fiis') || '',
@@ -185,11 +207,56 @@ document.addEventListener('DOMContentLoaded', () => {
             loadTabData(currentTab);
         });
 
-        if (newsTypeFilter) {
-            newsTypeFilter.addEventListener('change', (e) => {
-                currentNewsType = e.target.value.toLowerCase();
-                renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+        if (newsRangeBar) {
+            newsRangeBar.querySelectorAll('[data-news-preset]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    setNewsPresetDays(Number(btn.dataset.newsPreset));
+                    if (currentTab === 'market-news') loadTabData('market-news');
+                });
             });
+        }
+        [newsDateFrom, newsDateTo].forEach(inp => {
+            if (!inp) return;
+            inp.addEventListener('change', () => {
+                if (newsRangeBar) {
+                    newsRangeBar.querySelectorAll('[data-news-preset]').forEach(b => b.classList.remove('active'));
+                }
+                if (currentTab === 'market-news') loadTabData('market-news');
+            });
+        });
+
+        function updateNewsTypesBtnLabel() {
+            if (!newsTypesBtn) return;
+            newsTypesBtn.textContent = selectedNewsTypes.size > 0
+                ? `Types (${selectedNewsTypes.size}) ▾`
+                : 'All Types ▾';
+        }
+        if (newsTypesBtn && newsTypesMenu) {
+            newsTypesBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                newsTypesMenu.style.display = newsTypesMenu.style.display === 'none' ? 'flex' : 'none';
+            });
+            document.addEventListener('click', (e) => {
+                if (newsTypesDropdown && !newsTypesDropdown.contains(e.target)) {
+                    newsTypesMenu.style.display = 'none';
+                }
+            });
+            newsTypesMenu.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+                cb.addEventListener('change', () => {
+                    if (cb.checked) selectedNewsTypes.add(cb.value);
+                    else selectedNewsTypes.delete(cb.value);
+                    updateNewsTypesBtnLabel();
+                    renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+                });
+            });
+            if (newsTypesClear) {
+                newsTypesClear.addEventListener('click', () => {
+                    selectedNewsTypes.clear();
+                    newsTypesMenu.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+                    updateNewsTypesBtnLabel();
+                    renderTableBody(getFilteredData(), TAB_CONFIG[currentTab].type);
+                });
+            }
         }
 
         if (newsWatchToggle) {
@@ -612,14 +679,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         if (tabId === 'market-news') {
-            newsDatePicker.style.display = 'block';
-            if (newsTypeFilter) newsTypeFilter.style.display = 'block';
+            newsShowAll = false;
+            if (newsRangeBar) newsRangeBar.style.display = 'flex';
+            if (newsTypesDropdown) newsTypesDropdown.style.display = 'inline-block';
             if (newsControlsBar) newsControlsBar.style.display = 'flex';
             if (manualAssetsSection) manualAssetsSection.style.display = 'none';
             if (exportBtn) exportBtn.style.display = 'none';
         } else {
-            newsDatePicker.style.display = 'none';
-            if (newsTypeFilter) newsTypeFilter.style.display = 'none';
+            if (newsRangeBar) newsRangeBar.style.display = 'none';
+            if (newsTypesDropdown) newsTypesDropdown.style.display = 'none';
             if (newsControlsBar) newsControlsBar.style.display = 'none';
             if (exportBtn) {
                 if (config.type === 'config') {
@@ -1260,9 +1328,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (newsWatchOnly && !item.in_watchlist) return false;
                 const cat = item.category || 'other';
                 if (!activeNewsCategories.has(cat)) return false;
-                if (currentNewsType) {
+                if (selectedNewsTypes.size > 0) {
                     const itemType = (item.parsedType || '').toLowerCase();
-                    if (itemType !== currentNewsType) return false;
+                    const matched = Array.from(selectedNewsTypes).some(t => itemType.includes(t.toLowerCase()));
+                    if (!matched) return false;
                 }
             }
 
@@ -1658,7 +1727,11 @@ document.addEventListener('DOMContentLoaded', () => {
             other: { icon: '•', label: 'Other', cls: 'cat-other' },
         };
 
-        const rows = data.map(item => {
+        const renderSlice = (type === 'news' && !newsShowAll && data.length > NEWS_PAGE_SIZE)
+            ? data.slice(0, NEWS_PAGE_SIZE)
+            : data;
+
+        const rows = renderSlice.map(item => {
             if (type === 'news') {
                 const catInfo = NEWS_CAT_BADGE[item.category] || NEWS_CAT_BADGE.other;
                 const watchStar = item.in_watchlist ? '<span class="news-watch-star" title="In your watchlist / active index">★</span> ' : '';
@@ -1857,9 +1930,20 @@ document.addEventListener('DOMContentLoaded', () => {
             return rowHTML + `</tr>`;
         }).join('');
 
-        tableBody.innerHTML = rows;
+        let html = rows;
+        if (type === 'news' && !newsShowAll && data.length > NEWS_PAGE_SIZE) {
+            html += `<tr class="news-pagination-row"><td colspan="7" style="text-align:center; padding: 0.75rem;"><button type="button" id="news-show-all-btn" class="news-filter-pill active">Showing ${NEWS_PAGE_SIZE} of ${data.length} filings — Show all</button></td></tr>`;
+        }
+        tableBody.innerHTML = html;
         applyColumnOrderToBody();
         if (type === 'news') {
+            const showAllBtn = document.getElementById('news-show-all-btn');
+            if (showAllBtn) {
+                showAllBtn.addEventListener('click', () => {
+                    newsShowAll = true;
+                    renderTableBody(data, type);
+                });
+            }
             tableBody.querySelectorAll('.news-asset-link').forEach(link => {
                 link.addEventListener('click', (e) => {
                     e.preventDefault();

@@ -38,8 +38,8 @@ def _migrate_news_table():
 
 
 def init_db():
-    from .models import News, IndexComposition, ParsedMetricsCache
+    from .models import News, IndexComposition, ParsedMetricsCache, NewsFetchLog
     if db.is_closed():
         db.connect()
     _migrate_news_table()
-    db.create_tables([News, IndexComposition, ParsedMetricsCache])
+    db.create_tables([News, IndexComposition, ParsedMetricsCache, NewsFetchLog])
