@@ -3,6 +3,7 @@ import requests
 import datetime
 import json
 from ..models import News
+from .news_parser import learn_aliases, parse_headline
 from ..config import REQUEST_TIMEOUT
 from typing import Optional
 
@@ -63,4 +64,23 @@ def fetch_and_store_news(target_date_str: Optional[str] = None):
     # Return fetched news from DB around the requested date
     # In SQLite DateTimeField strings are formatted nicely, we can use simple string matching
     like_str = f"{endDateStr}%"
-    return list(News.select().where(News.published_at ** like_str).order_by(News.published_at.desc()).limit(50).dicts())
+    _refresh_aliases()
+    rows = list(News.select().where(News.published_at ** like_str).order_by(News.published_at.desc()).limit(50).dicts())
+    for row in rows:
+        row.update(parse_headline(row.get("title", "")))
+    return rows
+
+
+_alias_count = -1
+
+
+def _refresh_aliases() -> None:
+    """Re-learns name->ticker aliases from stored headlines only when new rows exist."""
+    global _alias_count
+    try:
+        count = News.select().count()
+        if count != _alias_count:
+            learn_aliases(r.title for r in News.select(News.title).iterator())
+            _alias_count = count
+    except Exception as e:
+        logger.warning("Alias refresh failed: %s", e)

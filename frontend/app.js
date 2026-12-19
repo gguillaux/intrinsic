@@ -460,9 +460,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             item.parsedDate = formattedDate;
             item.parsedTime = timePart;
-            item.parsedAsset = asset;
-            item.parsedHeadline = companyName;
-            item.parsedType = actualNewsType;
+            // Prefer backend parser (handles -NM/-N1/-N2 suffixes + learned name aliases)
+            item.parsedAsset = item.asset || asset;
+            item.parsedHeadline = item.company || companyName;
+            item.parsedType = item.news_type || actualNewsType;
         });
     }
 
