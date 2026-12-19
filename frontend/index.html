@@ -100,6 +100,8 @@
                         <button type="button" class="news-filter-pill active" data-news-cat="routine" title="ATAs, reports, daily data, BDR notices">⚪ Routine</button>
                         <button type="button" class="news-filter-pill active" data-news-cat="other" title="Other announcements">Other</button>
                         <button type="button" id="news-enrich-btn" class="news-filter-pill active" title="Fetch & cache metrics context for visible uncached stocks/FIIs">⚡ Fetch Context</button>
+                        <button type="button" id="news-proventos-btn" class="news-filter-pill active" title="View upcoming & recent Dividends / JCP / FII Rendimentos for your watchlist">📅 Proventos</button>
+                        <button type="button" id="news-alerts-btn" class="news-filter-pill" title="Enable browser notifications for Material filings on your watchlist">🔔 Alerts</button>
                     </div>
                     <button class="btn btn-primary" id="export-btn" style="display: none; margin-right: 0.5rem; background: var(--success); color: var(--bg-surface);">EXPORT EXCEL</button>
                     <button class="btn" id="view-toggle-btn" style="display: none;" title="Toggle between table and valuation grid views">🍩 GRID</button>
@@ -224,6 +226,24 @@
                 <button id="settings-cancel" class="btn" style="border: none; color: var(--text-secondary);">Cancel</button>
                 <button id="settings-save" class="btn btn-primary btn-accent">SAVE &amp; RELOAD</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Proventos Calendar Modal -->
+    <div id="proventos-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.1rem;">📅 Proventos Calendar (Watchlist)</h2>
+                    <div id="proventos-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;">Dividends, JCP (net of 15% IRRF), and FII Rendimentos</div>
+                </div>
+                <div style="display: flex; gap: 0.4rem; align-items: center;">
+                    <button type="button" id="proventos-sort-btn" class="news-filter-pill active">Sort: Data-Com</button>
+                    <button type="button" id="proventos-refresh-btn" class="news-filter-pill active">↻ Refresh</button>
+                    <button type="button" id="proventos-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div id="proventos-body" class="proventos-modal-body"></div>
         </div>
     </div>
 

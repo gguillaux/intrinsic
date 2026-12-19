@@ -43,3 +43,19 @@ class ParsedMetricsCache(BaseModel):
 class NewsFetchLog(BaseModel):
     fetch_date = CharField(unique=True)  # 'YYYY-MM-DD'
     fetched_at = DateTimeField(default=datetime.datetime.now)
+
+class Provento(BaseModel):
+    ticker = CharField(index=True)          # e.g. 'PETR4.SA', 'HGLG11.SA'
+    asset_root = CharField(index=True)      # 4-char root e.g. 'PETR', 'HGLG'
+    kind = CharField()                      # 'DIVIDENDO' | 'JCP' | 'RENDIMENTO' | 'OTHER'
+    value_gross = FloatField()
+    value_net = FloatField()                # 0.85 * gross for JCP, else gross
+    data_com = CharField(index=True)        # 'YYYY-MM-DD'
+    pay_date = CharField(null=True)         # 'YYYY-MM-DD'
+    source = CharField(default="fundamentus")
+    fetched_at = DateTimeField(default=datetime.datetime.now)
+
+    class Meta:
+        indexes = (
+            (('ticker', 'kind', 'data_com', 'value_gross'), True),
+        )

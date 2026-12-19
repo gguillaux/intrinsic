@@ -10,6 +10,7 @@ from ..models import IndexComposition, News, NewsFetchLog
 from .news_classifier import classify_category, classify_instrument, extract_ticker_root
 from .news_enrichment import attach_metrics_context
 from .news_parser import learn_aliases, parse_headline
+from .proventos_service import attach_proventos_to_news
 from .reaction_service import (
     _fetch_closes_batch,
     _resolve_candidate_tickers,
@@ -360,6 +361,7 @@ def fetch_and_store_news(
         row["in_watchlist"] = bool(asset_root and asset_root in watchlist_roots)
 
     attach_metrics_context(rows, watchlist_tickers=watchlist_tickers)
+    attach_proventos_to_news(rows)
     if include_reaction:
         attach_price_reactions(rows, watchlist_tickers=watchlist_tickers)
     else:

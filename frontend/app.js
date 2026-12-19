@@ -29,7 +29,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const newsControlsBar = document.getElementById('news-controls-bar');
     const newsWatchToggle = document.getElementById('news-watch-toggle');
     const newsEnrichBtn = document.getElementById('news-enrich-btn');
+    const newsProventosBtn = document.getElementById('news-proventos-btn');
+    const newsAlertsBtn = document.getElementById('news-alerts-btn');
     let newsWatchOnly = localStorage.getItem('news_watch_only') === 'true';
+    let newsAlertsEnabled = localStorage.getItem('news_alerts_enabled') === 'true';
+    let newsAlertTimer = null;
     const activeNewsCategories = new Set(['material', 'proventos', 'routine', 'other']);
     const selectedNewsTypes = new Set();
     let newsShowAll = false;
@@ -1757,13 +1761,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
 
                 const ctxTip = item.contextTooltip ? ` title="${escapeHTML(item.contextTooltip)}"` : '';
+                let proventoBadge = '';
+                if (item.provento && item.provento.value_net != null) {
+                    const p = item.provento;
+                    const fmtD = (iso) => iso ? iso.split('-').reverse().slice(0, 2).join('/') : '-';
+                    const yld = p.yield_pct != null ? ` · ${Number(p.yield_pct).toFixed(2)}%` : '';
+                    const netTag = p.kind === 'JCP' ? ' líq' : '';
+                    proventoBadge = `<div class="news-provento-badge">💰 R$ ${Number(p.value_net).toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}${netTag} · com ${fmtD(p.data_com)} · pag ${fmtD(p.pay_date)}${yld}</div>`;
+                }
                 return `<tr class="${item.in_watchlist ? 'news-watch' : ''}">
                     <td style="white-space:nowrap">${item.parsedDate || '-'}</td>
                     <td style="white-space:nowrap">${item.parsedTime || '-'}</td>
                     <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${assetHtml}${instTag}</td>
                     <td class="news-context-cell" style="white-space:nowrap"${ctxTip}>${escapeHTML(item.parsedContext || '-')}</td>
                     <td class="${reactionClass}" style="white-space:nowrap">${reactionHtml}</td>
-                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}</td>
+                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}${proventoBadge}</td>
                     <td style="white-space:nowrap"><span class="news-cat-chip ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span> <span style="color:var(--accent)">${escapeHTML(item.parsedType || '-')}</span></td>
                 </tr>`;
             }
@@ -2114,6 +2126,151 @@ document.addEventListener('DOMContentLoaded', () => {
             drawerTimeline.innerHTML = `<div class="bad-metric" style="padding:1rem;">${escapeHTML(err.message)}</div>`;
         }
     }
+
+    // --- Proventos Calendar Modal (PR 5) ---
+    const proventosModal = document.getElementById('proventos-modal');
+    const proventosBody = document.getElementById('proventos-body');
+    const proventosCloseBtn = document.getElementById('proventos-close-btn');
+    const proventosRefreshBtn = document.getElementById('proventos-refresh-btn');
+    const proventosSortBtn = document.getElementById('proventos-sort-btn');
+    let proventosCache = [];
+    let proventosSortByYield = false;
+
+    function buildWatchQuery() {
+        const params = new URLSearchParams();
+        const watchParts = [
+            localStorage.getItem('cfg_br') || '',
+            localStorage.getItem('cfg_fiis') || '',
+        ].map(s => s.trim()).filter(Boolean);
+        if (watchParts.length) params.set('watch', watchParts.join(','));
+        if (indexSelect && indexSelect.value) params.set('index', indexSelect.value);
+        return params;
+    }
+
+    function renderProventosTable() {
+        if (!proventosBody) return;
+        if (!proventosCache.length) {
+            proventosBody.innerHTML = '<div style="padding:1.25rem; color:var(--text-secondary);">No recent or upcoming proventos found for your watchlist.</div>';
+            return;
+        }
+        const sorted = [...proventosCache].sort((a, b) => {
+            if (proventosSortByYield) return (b.yield_pct ?? -1) - (a.yield_pct ?? -1);
+            return String(b.data_com || '').localeCompare(String(a.data_com || ''));
+        });
+        const fmtD = (iso) => iso ? iso.split('-').reverse().join('/') : '-';
+        const rowsHtml = sorted.map(p => {
+            const upTag = p.is_upcoming ? ' <span class="news-live-tag">UPCOMING</span>' : '';
+            const yld = p.yield_pct != null ? `${Number(p.yield_pct).toFixed(2)}%` : '-';
+            return `<tr>
+                <td style="font-weight:600;">${escapeHTML(p.ticker.replace('.SA', ''))}${upTag}</td>
+                <td><span class="news-cat-chip cat-proventos">${escapeHTML(p.kind)}</span></td>
+                <td>R$ ${Number(p.value_gross).toFixed(4)}</td>
+                <td class="good-metric">R$ ${Number(p.value_net).toFixed(4)}</td>
+                <td class="good-metric">${yld}</td>
+                <td>${fmtD(p.data_com)}</td>
+                <td>${fmtD(p.pay_date)}</td>
+            </tr>`;
+        }).join('');
+        proventosBody.innerHTML = `<table class="proventos-table">
+            <thead><tr><th>Ticker</th><th>Kind</th><th>Gross</th><th>Net</th><th>Yield</th><th>Data-Com</th><th>Pay Date</th></tr></thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>`;
+    }
+
+    async function loadProventosCalendar(forceRefresh = false) {
+        if (!proventosModal || !proventosBody) return;
+        proventosModal.style.display = 'flex';
+        proventosBody.innerHTML = '<div style="padding:1.25rem; color:var(--text-secondary);">Fetching watchlist proventos from Fundamentus...</div>';
+        try {
+            const params = buildWatchQuery();
+            if (forceRefresh) params.set('refresh', 'true');
+            const resp = await fetch(`${API_BASE}/news/proventos?${params.toString()}`);
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            proventosCache = await resp.json();
+            renderProventosTable();
+        } catch (err) {
+            proventosBody.innerHTML = `<div class="bad-metric" style="padding:1rem;">${escapeHTML(err.message)}</div>`;
+        }
+    }
+
+    if (newsProventosBtn) newsProventosBtn.addEventListener('click', () => loadProventosCalendar(false));
+    if (proventosRefreshBtn) proventosRefreshBtn.addEventListener('click', () => loadProventosCalendar(true));
+    if (proventosCloseBtn) proventosCloseBtn.addEventListener('click', () => { proventosModal.style.display = 'none'; });
+    if (proventosModal) {
+        proventosModal.addEventListener('click', (e) => {
+            if (e.target === proventosModal) proventosModal.style.display = 'none';
+        });
+    }
+    if (proventosSortBtn) {
+        proventosSortBtn.addEventListener('click', () => {
+            proventosSortByYield = !proventosSortByYield;
+            proventosSortBtn.textContent = proventosSortByYield ? 'Sort: Yield %' : 'Sort: Data-Com';
+            renderProventosTable();
+        });
+    }
+
+    // --- Browser Notifications Polling (PR 6) ---
+    async function pollNewsAlerts() {
+        if (!newsAlertsEnabled || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+        try {
+            const sinceId = parseInt(localStorage.getItem('news_alert_last_id') || '0', 10) || 0;
+            const params = buildWatchQuery();
+            params.set('since_id', String(sinceId));
+            params.set('categories', 'material');
+            const resp = await fetch(`${API_BASE}/news/new?${params.toString()}`);
+            if (!resp.ok) return;
+            const payload = await resp.json();
+            if (payload.latest_id && payload.latest_id > sinceId) {
+                localStorage.setItem('news_alert_last_id', String(payload.latest_id));
+            }
+            (payload.items || []).forEach(item => {
+                const title = `🔴 ${item.asset || 'B3'} — ${item.news_type || 'Fato Relevante'}`;
+                const body = item.company || item.title || '';
+                const n = new Notification(title, { body });
+                if (item.link) {
+                    n.onclick = () => { window.open(item.link, '_blank'); n.close(); };
+                }
+            });
+        } catch (e) {
+            console.debug('News alert poll skipped:', e);
+        }
+    }
+
+    function syncNewsAlertsState() {
+        if (newsAlertsBtn) {
+            newsAlertsBtn.classList.toggle('active', newsAlertsEnabled);
+            newsAlertsBtn.textContent = newsAlertsEnabled ? '🔔 Alerts ON' : '🔔 Alerts';
+        }
+        if (newsAlertTimer) {
+            clearInterval(newsAlertTimer);
+            newsAlertTimer = null;
+        }
+        if (newsAlertsEnabled) {
+            pollNewsAlerts();
+            newsAlertTimer = setInterval(pollNewsAlerts, 120000); // every 2 min
+        }
+    }
+
+    if (newsAlertsBtn) {
+        newsAlertsBtn.addEventListener('click', async () => {
+            if (!newsAlertsEnabled) {
+                if (typeof Notification === 'undefined') {
+                    alert('Browser notifications are not supported in this browser.');
+                    return;
+                }
+                const perm = Notification.permission === 'granted'
+                    ? 'granted'
+                    : await Notification.requestPermission();
+                if (perm !== 'granted') return;
+                newsAlertsEnabled = true;
+            } else {
+                newsAlertsEnabled = false;
+            }
+            localStorage.setItem('news_alerts_enabled', String(newsAlertsEnabled));
+            syncNewsAlertsState();
+        });
+    }
+    syncNewsAlertsState();
 
     // --- About App Page ---
     let aboutLoaded = false;

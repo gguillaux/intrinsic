@@ -1,3 +1,4 @@
+import datetime
 import os
 import logging
 from typing import List, Optional
@@ -20,7 +21,12 @@ from ..services.data_service import (
 from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
 from ..providers.bcb_provider import get_macro_rates
 from ..services.index_service import get_index_composition
-from ..services.news_service import fetch_and_store_news, get_ticker_news_history
+from ..services.news_service import (
+    fetch_and_store_news,
+    get_ticker_news_history,
+    get_watchlist_tickers,
+)
+from ..services.proventos_service import get_proventos_calendar
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
@@ -168,6 +174,56 @@ async def get_news(
         tickers=tickers,
         limit=limit,
     )
+
+
+@router.get("/news/new")
+def get_new_news_alerts(
+    since_id: int = 0,
+    watch: Optional[str] = None,
+    index: Optional[str] = None,
+    categories: str = "material",
+):
+    """
+    Lightweight polling endpoint for browser notifications.
+    Fetches today's latest B3 filings (without price reactions) and returns
+    only new items (`id > since_id`) matching the watchlist and categories.
+    """
+    today_iso = datetime.date.today().isoformat()
+    rows = fetch_and_store_news(
+        target_date_str=today_iso,
+        watch=watch,
+        index=index,
+        include_reaction=False,
+        limit=100,
+    )
+    latest_id = max((int(r["id"]) for r in rows if r.get("id") is not None), default=since_id)
+    cat_set = {c.strip().lower() for c in categories.split(",") if c.strip()}
+
+    alerts = []
+    if since_id > 0:
+        for r in rows:
+            rid = int(r.get("id") or 0)
+            if rid <= since_id:
+                continue
+            if not r.get("in_watchlist"):
+                continue
+            if cat_set and (r.get("category") or "other") not in cat_set:
+                continue
+            alerts.append(r)
+
+    return {"latest_id": latest_id, "items": alerts}
+
+
+@router.get("/news/proventos")
+def get_news_proventos_calendar(
+    watch: Optional[str] = None,
+    index: Optional[str] = None,
+    days_back: int = 30,
+    refresh: bool = False,
+):
+    """Returns upcoming & recent proventos (Dividends, JCP, FII Rendimentos) for watchlist tickers."""
+    tickers = get_watchlist_tickers(watch=watch, index=index)
+    return get_proventos_calendar(tickers=tickers, days_back=days_back, force_refresh=refresh)
 
 
 @router.get("/news/ticker/{root}")

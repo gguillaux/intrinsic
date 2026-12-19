@@ -1255,3 +1255,40 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: var(--accent, #ff9900);
     text-decoration: underline;
 }
+
+/* --- Proventos Inline Badge & Calendar Modal --- */
+.news-provento-badge {
+    margin-top: 0.25rem;
+    font-size: 0.74rem;
+    color: #f7dc6f;
+}
+.proventos-modal-card {
+    width: min(760px, 95vw);
+    max-height: 82vh;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+}
+.proventos-modal-body {
+    overflow-y: auto;
+    padding: 0.5rem 1rem 1rem;
+}
+.proventos-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+}
+.proventos-table th, .proventos-table td {
+    padding: 0.5rem 0.6rem;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+.proventos-table th {
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    text-transform: uppercase;
+}
