@@ -91,7 +91,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentTab = 'br-stocks';
     let originalColKeys = [];
     // In-memory temporary index view per tab (resets on reload; never touches localStorage defaults)
-    const tempIndexOverride = { 'br-stocks': null, 'br-fiis': null };
+    const tempIndexOverride = { 'br-stocks': null, 'br-fiis': null, 'us-stocks': null, 'us-reits': null };
     const indexOverrideBanner = document.getElementById('index-override-banner');
     const indexOverrideText = document.getElementById('index-override-text');
     const indexOverrideResetBtn = document.getElementById('index-override-reset-btn');
@@ -134,6 +134,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (tabId === 'us-stocks') {
             if (manualTickers) return `/stocks/us?tickers=${manualTickers}`;
+            if (tempIndexOverride['us-stocks']) {
+                return `/stocks/us?index=${encodeURIComponent(tempIndexOverride['us-stocks'])}&top=100`;
+            }
             const devConf = localStorage.getItem('cfg_us');
             return devConf ? `/stocks/us?tickers=${devConf}` : `/stocks/us`;
         }
@@ -156,6 +159,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return url;
         }
         if (tabId === 'us-reits') {
+            if (tempIndexOverride['us-reits']) {
+                return `/reits/us?index=${encodeURIComponent(tempIndexOverride['us-reits'])}&top=100`;
+            }
             const devConf = localStorage.getItem('cfg_reits');
             return devConf ? `/reits/us?tickers=${devConf}` : `/reits/us`;
         }
@@ -2778,7 +2784,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // --- B3 Indices Explorer (Non-Destructive Tab Loader + Opt-In Add) ---
+    // --- Market Indices Explorer (BR & US: Non-Destructive Tab Loader + Opt-In Add) ---
+    const idxMarketToggle = document.getElementById('index-market-toggle');
     const idxMetaPill = document.getElementById('index-meta-pill');
     const idxRefreshBtn = document.getElementById('index-refresh-btn');
     const idxLoadTabBtn = document.getElementById('index-load-tab-btn');
@@ -2795,7 +2802,29 @@ document.addEventListener('DOMContentLoaded', () => {
     const idxDoughnutCenter = document.getElementById('indices-doughnut-center');
     let idxDoughnutChart = null;
 
+    const BR_INDEX_OPTIONS = [
+        ['IBOV', 'IBOV (Ibovespa)'], ['IFIX', 'IFIX (FIIs)'], ['IDIV', 'IDIV (Dividendos)'],
+        ['SMLL', 'SMLL (Small Cap)'], ['IBRA', 'IBRA (Brasil Amplo)'], ['IBRX', 'IBRX (Brasil 100)'],
+        ['IBXL', 'IBXL (Brasil 50)'], ['ICO2', 'ICO2 (Carbono Eficiente)'], ['ICON', 'ICON (Consumo)'],
+        ['IEEX', 'IEEX (Energia Elétrica)'], ['IFNC', 'IFNC (Financeiro)'], ['IGC', 'IGC (Governança Corp.)'],
+        ['IGCT', 'IGCT (Governança Trade)'], ['IGCX', 'IGCX (Governança Diff.)'], ['IGNM', 'IGNM (Novo Mercado)'],
+        ['IMAT', 'IMAT (Materiais Básicos)'], ['IMOB', 'IMOB (Imobiliário)'], ['INDX', 'INDX (Setor Industrial)'],
+        ['ISEE', 'ISEE (Sustentabilidade)'], ['ITAG', 'ITAG (Tag Along Diff.)'], ['IVBX', 'IVBX (Índice Valor)'],
+        ['MLCX', 'MLCX (MidLarge Cap)'], ['UTIL', 'UTIL (Utilidade Pública)'],
+    ];
+    const US_INDEX_OPTIONS = [
+        ['DJI', 'DJI (Dow Jones 30)'], ['NDX', 'NDX (Nasdaq-100)'], ['SP500', 'SP500 (S&P 500)'],
+        ['SPYV', 'SPYV (S&P 500 Value)'], ['SPYG', 'SPYG (S&P 500 Growth)'], ['MDY', 'MDY (S&P 400 MidCap)'],
+        ['SPSM', 'SPSM (S&P 600 SmallCap)'], ['SLYV', 'SLYV (S&P 600 SmallCap Value)'],
+        ['SDY', 'SDY (Dividend Aristocrats)'], ['SPYD', 'SPYD (S&P 500 High Dividend)'],
+        ['RWR', 'RWR (Dow Jones US REITs)'], ['XLRE', 'XLRE (S&P Real Estate)'],
+        ['XLF', 'XLF (US Financials)'], ['XLK', 'XLK (US Technology)'], ['XLE', 'XLE (US Energy)'],
+        ['XLU', 'XLU (US Utilities)'], ['XLV', 'XLV (US Healthcare)'],
+        ['XLP', 'XLP (US Consumer Staples)'], ['XLI', 'XLI (US Industrials)'],
+    ];
+
     let idxState = {
+        market: 'BR',
         index: 'IBOV',
         targetTab: 'br-stocks',
         constituents: [],
@@ -2804,6 +2833,38 @@ document.addEventListener('DOMContentLoaded', () => {
         sortAsc: false,
         chartTopN: 15,
     };
+
+    function _cfgKeyForTargetTab(targetTab) {
+        if (targetTab === 'br-fiis') return 'cfg_fiis';
+        if (targetTab === 'us-stocks') return 'cfg_us';
+        if (targetTab === 'us-reits') return 'cfg_reits';
+        return 'cfg_br';
+    }
+
+    function _labelForTargetTab(targetTab) {
+        if (targetTab === 'br-fiis') return 'BR FIIs';
+        if (targetTab === 'us-stocks') return 'US Stocks';
+        if (targetTab === 'us-reits') return 'US REITs';
+        return 'BR Stocks';
+    }
+
+    if (idxMarketToggle) {
+        idxMarketToggle.querySelectorAll('[data-idx-market]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mkt = btn.dataset.idxMarket;
+                if (mkt === idxState.market) return;
+                idxState.market = mkt;
+                idxMarketToggle.querySelectorAll('[data-idx-market]').forEach(b => {
+                    b.classList.toggle('active', b.dataset.idxMarket === mkt);
+                });
+                const opts = mkt === 'US' ? US_INDEX_OPTIONS : BR_INDEX_OPTIONS;
+                if (indexSelect) {
+                    indexSelect.innerHTML = opts.map(([val, lbl]) => `<option value="${val}">${lbl}</option>`).join('');
+                }
+                loadIndexExplorer(opts[0][0], false);
+            });
+        });
+    }
 
     function _getSavedTickerSet(cfgKey) {
         const raw = localStorage.getItem(cfgKey) || '';
@@ -2850,7 +2911,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderIndexConstituents() {
         if (!idxTableBody) return;
-        const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
+        const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
         const savedSet = _getSavedTickerSet(cfgKey);
         const term = (idxSearchInput ? idxSearchInput.value : '').trim().toUpperCase();
 
@@ -2909,7 +2970,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         idxChartCard.style.display = 'block';
 
-        const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
+        const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
         const savedSet = _getSavedTickerSet(cfgKey);
         const totalWeight = all.reduce((s, c) => s + Number(c.weight || 0), 0);
         const top10Weight = all.slice(0, 10).reduce((s, c) => s + Number(c.weight || 0), 0);
@@ -3049,8 +3110,9 @@ document.addEventListener('DOMContentLoaded', () => {
             idxState.targetTab = data.target_tab || (idx === 'IFIX' ? 'br-fiis' : 'br-stocks');
             idxState.constituents = data.constituents || [];
 
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
-            if (idxLoadTabBtn) idxLoadTabBtn.textContent = `▶ Load ${idx} in ${tabLabel}`;
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
+            const capNote = (data.market === 'US' && data.count > 100) ? `Top 100 of ${idx}` : idx;
+            if (idxLoadTabBtn) idxLoadTabBtn.textContent = `▶ Load ${capNote} in ${tabLabel}`;
             if (idxAddAllBtn) idxAddAllBtn.textContent = `＋ Add all to my ${tabLabel} list`;
             const dtStr = data.last_updated ? String(data.last_updated).replace('T', ' ').slice(0, 16) : '';
             if (idxMetaPill) idxMetaPill.textContent = `${data.count} constituents${dtStr ? ` · updated ${dtStr}` : ''}`;
@@ -3101,8 +3163,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (idxAddSelectedBtn) {
         idxAddSelectedBtn.addEventListener('click', () => {
             if (idxState.selected.size === 0) return;
-            const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
+            const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
             const added = _appendToSettingsList(cfgKey, Array.from(idxState.selected));
             if (idxFeedback) idxFeedback.textContent = added > 0 ? `Added ${added} new ticker(s) to ${tabLabel}` : `All selected tickers are already in ${tabLabel}`;
             idxState.selected.clear();
@@ -3113,8 +3175,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (idxAddAllBtn) {
         idxAddAllBtn.addEventListener('click', () => {
             if (!idxState.constituents.length) return;
-            const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
+            const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
             const added = _appendToSettingsList(cfgKey, idxState.constituents.map(c => c.ticker));
             if (idxFeedback) idxFeedback.textContent = added > 0 ? `Added ${added} new ticker(s) to ${tabLabel}` : `All ${idxState.index} tickers are already in ${tabLabel}`;
             renderIndexConstituents();
@@ -3252,7 +3314,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // --- B3 Indices Explorer (Non-Destructive Tab Loader + Opt-In Add) ---
+    // --- Market Indices Explorer (BR & US: Non-Destructive Tab Loader + Opt-In Add) ---
+    const idxMarketToggle = document.getElementById('index-market-toggle');
     const idxMetaPill = document.getElementById('index-meta-pill');
     const idxRefreshBtn = document.getElementById('index-refresh-btn');
     const idxLoadTabBtn = document.getElementById('index-load-tab-btn');
@@ -3269,7 +3332,29 @@ document.addEventListener('DOMContentLoaded', () => {
     const idxDoughnutCenter = document.getElementById('indices-doughnut-center');
     let idxDoughnutChart = null;
 
+    const BR_INDEX_OPTIONS = [
+        ['IBOV', 'IBOV (Ibovespa)'], ['IFIX', 'IFIX (FIIs)'], ['IDIV', 'IDIV (Dividendos)'],
+        ['SMLL', 'SMLL (Small Cap)'], ['IBRA', 'IBRA (Brasil Amplo)'], ['IBRX', 'IBRX (Brasil 100)'],
+        ['IBXL', 'IBXL (Brasil 50)'], ['ICO2', 'ICO2 (Carbono Eficiente)'], ['ICON', 'ICON (Consumo)'],
+        ['IEEX', 'IEEX (Energia Elétrica)'], ['IFNC', 'IFNC (Financeiro)'], ['IGC', 'IGC (Governança Corp.)'],
+        ['IGCT', 'IGCT (Governança Trade)'], ['IGCX', 'IGCX (Governança Diff.)'], ['IGNM', 'IGNM (Novo Mercado)'],
+        ['IMAT', 'IMAT (Materiais Básicos)'], ['IMOB', 'IMOB (Imobiliário)'], ['INDX', 'INDX (Setor Industrial)'],
+        ['ISEE', 'ISEE (Sustentabilidade)'], ['ITAG', 'ITAG (Tag Along Diff.)'], ['IVBX', 'IVBX (Índice Valor)'],
+        ['MLCX', 'MLCX (MidLarge Cap)'], ['UTIL', 'UTIL (Utilidade Pública)'],
+    ];
+    const US_INDEX_OPTIONS = [
+        ['DJI', 'DJI (Dow Jones 30)'], ['NDX', 'NDX (Nasdaq-100)'], ['SP500', 'SP500 (S&P 500)'],
+        ['SPYV', 'SPYV (S&P 500 Value)'], ['SPYG', 'SPYG (S&P 500 Growth)'], ['MDY', 'MDY (S&P 400 MidCap)'],
+        ['SPSM', 'SPSM (S&P 600 SmallCap)'], ['SLYV', 'SLYV (S&P 600 SmallCap Value)'],
+        ['SDY', 'SDY (Dividend Aristocrats)'], ['SPYD', 'SPYD (S&P 500 High Dividend)'],
+        ['RWR', 'RWR (Dow Jones US REITs)'], ['XLRE', 'XLRE (S&P Real Estate)'],
+        ['XLF', 'XLF (US Financials)'], ['XLK', 'XLK (US Technology)'], ['XLE', 'XLE (US Energy)'],
+        ['XLU', 'XLU (US Utilities)'], ['XLV', 'XLV (US Healthcare)'],
+        ['XLP', 'XLP (US Consumer Staples)'], ['XLI', 'XLI (US Industrials)'],
+    ];
+
     let idxState = {
+        market: 'BR',
         index: 'IBOV',
         targetTab: 'br-stocks',
         constituents: [],
@@ -3278,6 +3363,38 @@ document.addEventListener('DOMContentLoaded', () => {
         sortAsc: false,
         chartTopN: 15,
     };
+
+    function _cfgKeyForTargetTab(targetTab) {
+        if (targetTab === 'br-fiis') return 'cfg_fiis';
+        if (targetTab === 'us-stocks') return 'cfg_us';
+        if (targetTab === 'us-reits') return 'cfg_reits';
+        return 'cfg_br';
+    }
+
+    function _labelForTargetTab(targetTab) {
+        if (targetTab === 'br-fiis') return 'BR FIIs';
+        if (targetTab === 'us-stocks') return 'US Stocks';
+        if (targetTab === 'us-reits') return 'US REITs';
+        return 'BR Stocks';
+    }
+
+    if (idxMarketToggle) {
+        idxMarketToggle.querySelectorAll('[data-idx-market]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mkt = btn.dataset.idxMarket;
+                if (mkt === idxState.market) return;
+                idxState.market = mkt;
+                idxMarketToggle.querySelectorAll('[data-idx-market]').forEach(b => {
+                    b.classList.toggle('active', b.dataset.idxMarket === mkt);
+                });
+                const opts = mkt === 'US' ? US_INDEX_OPTIONS : BR_INDEX_OPTIONS;
+                if (indexSelect) {
+                    indexSelect.innerHTML = opts.map(([val, lbl]) => `<option value="${val}">${lbl}</option>`).join('');
+                }
+                loadIndexExplorer(opts[0][0], false);
+            });
+        });
+    }
 
     function _getSavedTickerSet(cfgKey) {
         const raw = localStorage.getItem(cfgKey) || '';
@@ -3324,7 +3441,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderIndexConstituents() {
         if (!idxTableBody) return;
-        const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
+        const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
         const savedSet = _getSavedTickerSet(cfgKey);
         const term = (idxSearchInput ? idxSearchInput.value : '').trim().toUpperCase();
 
@@ -3383,7 +3500,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         idxChartCard.style.display = 'block';
 
-        const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
+        const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
         const savedSet = _getSavedTickerSet(cfgKey);
         const totalWeight = all.reduce((s, c) => s + Number(c.weight || 0), 0);
         const top10Weight = all.slice(0, 10).reduce((s, c) => s + Number(c.weight || 0), 0);
@@ -3523,8 +3640,9 @@ document.addEventListener('DOMContentLoaded', () => {
             idxState.targetTab = data.target_tab || (idx === 'IFIX' ? 'br-fiis' : 'br-stocks');
             idxState.constituents = data.constituents || [];
 
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
-            if (idxLoadTabBtn) idxLoadTabBtn.textContent = `▶ Load ${idx} in ${tabLabel}`;
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
+            const capNote = (data.market === 'US' && data.count > 100) ? `Top 100 of ${idx}` : idx;
+            if (idxLoadTabBtn) idxLoadTabBtn.textContent = `▶ Load ${capNote} in ${tabLabel}`;
             if (idxAddAllBtn) idxAddAllBtn.textContent = `＋ Add all to my ${tabLabel} list`;
             const dtStr = data.last_updated ? String(data.last_updated).replace('T', ' ').slice(0, 16) : '';
             if (idxMetaPill) idxMetaPill.textContent = `${data.count} constituents${dtStr ? ` · updated ${dtStr}` : ''}`;
@@ -3575,8 +3693,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (idxAddSelectedBtn) {
         idxAddSelectedBtn.addEventListener('click', () => {
             if (idxState.selected.size === 0) return;
-            const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
+            const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
             const added = _appendToSettingsList(cfgKey, Array.from(idxState.selected));
             if (idxFeedback) idxFeedback.textContent = added > 0 ? `Added ${added} new ticker(s) to ${tabLabel}` : `All selected tickers are already in ${tabLabel}`;
             idxState.selected.clear();
@@ -3587,8 +3705,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (idxAddAllBtn) {
         idxAddAllBtn.addEventListener('click', () => {
             if (!idxState.constituents.length) return;
-            const cfgKey = idxState.targetTab === 'br-fiis' ? 'cfg_fiis' : 'cfg_br';
-            const tabLabel = idxState.targetTab === 'br-fiis' ? 'BR FIIs' : 'BR Stocks';
+            const cfgKey = _cfgKeyForTargetTab(idxState.targetTab);
+            const tabLabel = _labelForTargetTab(idxState.targetTab);
             const added = _appendToSettingsList(cfgKey, idxState.constituents.map(c => c.ticker));
             if (idxFeedback) idxFeedback.textContent = added > 0 ? `Added ${added} new ticker(s) to ${tabLabel}` : `All ${idxState.index} tickers are already in ${tabLabel}`;
             renderIndexConstituents();

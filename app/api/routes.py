@@ -23,6 +23,7 @@ from ..services.data_service import (
 from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
 from ..providers.bcb_provider import get_macro_rates
 from ..services.index_service import fetch_and_store_indices, get_index_composition
+from ..services.us_index_service import US_INDEX_REGISTRY, get_us_index_composition, is_us_index
 from ..services.news_service import (
     fetch_and_store_news,
     get_ticker_news_history,
@@ -111,11 +112,15 @@ def get_br_stocks(tickers: Optional[str] = None, index: Optional[str] = "IBOV"):
     return calculate_ranking(results, 'stock')
 
 @router.get("/stocks/us")
-def get_us_stocks(tickers: Optional[str] = None):
+def get_us_stocks(tickers: Optional[str] = None, index: Optional[str] = None, top: int = 100):
     asset_list = parse_tickers(tickers)
+    if not asset_list and index and is_us_index(index):
+        comp = get_us_index_composition(index)
+        safe_top = max(1, min(int(top or 100), MAX_TICKERS_PER_REQUEST))
+        asset_list = [c["ticker"] for c in comp[:safe_top]]
     if not asset_list:
         asset_list = ["AAPL", "MSFT", "GOOGL"]
-        
+
     results = fetch_many_stocks(asset_list, is_us_reit=False, fetch_fn=fetch_stock_metrics)
     apply_magic_formula(results)
     return calculate_ranking(results, 'stock')
@@ -131,19 +136,31 @@ def get_index_details(
     refresh: bool = False,
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ):
-    """Returns real B3 constituents, weights, target tab, and last_updated for an index."""
+    """Returns real B3 or US index constituents, weights, target tab, and last_updated."""
     idx_upper = (name or "IBOV").strip().upper()
     if refresh:
         require_admin_key(x_api_key)
-        fetch_and_store_indices(force=True)
-    records = get_index_composition(idx_upper)
+
+    if is_us_index(idx_upper):
+        records = get_us_index_composition(idx_upper, force_refresh=refresh)
+        meta = US_INDEX_REGISTRY[idx_upper]
+        target_tab = meta["target_tab"]
+        market = "US"
+    else:
+        if refresh:
+            fetch_and_store_indices(force=True)
+        records = get_index_composition(idx_upper)
+        target_tab = "br-fiis" if idx_upper == "IFIX" else "br-stocks"
+        market = "BR"
+
     last_updated = None
     if records and records[0].get("last_updated") is not None:
         lu = records[0]["last_updated"]
         last_updated = lu.isoformat() if hasattr(lu, "isoformat") else str(lu)
-    target_tab = "br-fiis" if idx_upper == "IFIX" else "br-stocks"
+
     return {
         "index": idx_upper,
+        "market": market,
         "target_tab": target_tab,
         "count": len(records),
         "last_updated": last_updated,
@@ -175,11 +192,15 @@ def get_br_fiis(
     return enrich_fii_metrics(results, ntnb_rate=ntnb, spread=spread, selic_rate=effective_selic)
 
 @router.get("/reits/us")
-def get_us_reits(tickers: Optional[str] = None):
+def get_us_reits(tickers: Optional[str] = None, index: Optional[str] = None, top: int = 100):
     asset_list = parse_tickers(tickers)
+    if not asset_list and index and is_us_index(index):
+        comp = get_us_index_composition(index)
+        safe_top = max(1, min(int(top or 100), MAX_TICKERS_PER_REQUEST))
+        asset_list = [c["ticker"] for c in comp[:safe_top]]
     if not asset_list:
         asset_list = ["O", "AMT", "PLD"]
-        
+
     results = fetch_many_stocks(asset_list, is_us_reit=True, fetch_fn=fetch_stock_metrics)
     apply_magic_formula(results)
     return calculate_ranking(results, 'us_reit')

@@ -115,11 +115,15 @@
                 </div>
             </header>
 
-            <!-- B3 Indices Explorer Section -->
+            <!-- Market Indices Explorer Section (BR & US) -->
             <section id="config-section" class="indices-explorer" style="display: none; padding: 1.5rem 2rem;">
                 <div class="indices-top-bar">
-                    <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
-                        <select id="index-select" class="index-select" style="font-size: 1rem; padding: 0.55rem 0.9rem; width: 240px; background: var(--bg-surface-hover); color: var(--text-primary); border: 1px solid var(--border);">
+                    <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                        <div id="index-market-toggle" class="news-market-toggle">
+                            <button type="button" class="news-filter-pill active" data-idx-market="BR">🇧🇷 B3</button>
+                            <button type="button" class="news-filter-pill" data-idx-market="US">🇺🇸 US</button>
+                        </div>
+                        <select id="index-select" class="index-select" style="font-size: 0.95rem; padding: 0.5rem 0.85rem; width: 280px; background: var(--bg-surface-hover); color: var(--text-primary); border: 1px solid var(--border);">
                             <option value="IBOV">IBOV (Ibovespa)</option>
                             <option value="IFIX">IFIX (FIIs)</option>
                             <option value="IDIV">IDIV (Dividendos)</option>
@@ -145,7 +149,7 @@
                             <option value="UTIL">UTIL (Utilidade Pública)</option>
                         </select>
                         <span id="index-meta-pill" class="indices-meta-pill">Loading...</span>
-                        <button type="button" id="index-refresh-btn" class="news-filter-pill active" title="Re-fetch composition from B3">↻ Refresh B3</button>
+                        <button type="button" id="index-refresh-btn" class="news-filter-pill active" title="Re-fetch composition from source">↻ Refresh</button>
                     </div>
                     <button type="button" id="index-load-tab-btn" class="btn btn-primary btn-accent" title="Temporarily load this index into its tab without altering your Settings list">▶ Load IBOV in BR Stocks</button>
                 </div>
