@@ -117,23 +117,56 @@
                 </div>
             </header>
 
-            <!-- Configuration Section for B3 Indices -->
-            <section id="config-section" style="display: none; padding: 2rem;">
-                <h2 style="color: var(--success); margin-bottom: 1rem;">>> SELECT ACTIVE INDEX FOR BR STOCKS</h2>
-                <div style="margin-bottom: 2rem; color: var(--text-secondary);">
-                    Select the index used to filter the companies presented in the BR Stocks tab.
+            <!-- B3 Indices Explorer Section -->
+            <section id="config-section" class="indices-explorer" style="display: none; padding: 1.5rem 2rem;">
+                <div class="indices-top-bar">
+                    <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                        <select id="index-select" class="index-select" style="font-size: 1rem; padding: 0.55rem 0.9rem; width: 240px; background: var(--bg-surface-hover); color: var(--text-primary); border: 1px solid var(--border);">
+                            <option value="IBOV">IBOV (Ibovespa)</option>
+                            <option value="IFIX">IFIX (FIIs)</option>
+                            <option value="SMLL">SMLL (Small Caps)</option>
+                            <option value="IDIV">IDIV (Dividendos)</option>
+                            <option value="IBRX">IBRX (IBrX-100)</option>
+                        </select>
+                        <span id="index-meta-pill" class="indices-meta-pill">Loading...</span>
+                        <button type="button" id="index-refresh-btn" class="news-filter-pill active" title="Re-fetch composition from B3">↻ Refresh B3</button>
+                    </div>
+                    <button type="button" id="index-load-tab-btn" class="btn btn-primary btn-accent" title="Temporarily load this index into its tab without altering your Settings list">▶ Load IBOV in BR Stocks</button>
                 </div>
-                <select id="index-select" class="index-select" style="font-size: 1.2rem; padding: 1rem; width: 300px; background: var(--bg-surface-hover); color: var(--text-primary); border: 2px solid var(--border);">
-                    <option value="IBOV">IBOV (Ibovespa)</option>
-                    <option value="IFIX">IFIX (FIIs)</option>
-                    <option value="SMLL">SMLL (Small Caps)</option>
-                    <option value="IDIV">IDIV (Dividendos)</option>
-                    <option value="IBRX">IBRX</option>
-                </select>
+
+                <div class="indices-sub-bar">
+                    <input type="text" id="index-search-input" class="date-input" placeholder="Filter constituent ticker..." style="width: 220px;">
+                    <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <button type="button" id="index-add-selected-btn" class="news-filter-pill" disabled title="Append checked tickers to your saved Settings list (never deletes existing tickers)">＋ Add selected (0)</button>
+                        <button type="button" id="index-add-all-btn" class="news-filter-pill active" title="Append all constituents of this index to your saved Settings list (never deletes existing tickers)">＋ Add all to my list</button>
+                        <span id="index-action-feedback" class="indices-feedback"></span>
+                    </div>
+                </div>
+
+                <div class="table-container indices-table-wrap">
+                    <table id="indices-constituents-table" class="proventos-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 34px;"><input type="checkbox" id="index-select-all" title="Select / deselect all visible"></th>
+                                <th style="width: 48px;">#</th>
+                                <th class="indices-sortable" data-idx-sort="ticker">Ticker <span class="idx-sort-ind"></span></th>
+                                <th class="indices-sortable" data-idx-sort="weight">Weight (%) <span class="idx-sort-ind">▼</span></th>
+                                <th>In My Settings List</th>
+                            </tr>
+                        </thead>
+                        <tbody id="indices-table-body">
+                            <tr><td colspan="5" style="text-align:center; color: var(--text-secondary);">Select an index to view constituents.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
             </section>
 
             <!-- Data Table -->
             <section class="data-section" id="data-section">
+                <div id="index-override-banner" class="index-override-banner" style="display: none;">
+                    <span id="index-override-text"></span>
+                    <button type="button" id="index-override-reset-btn" class="news-filter-pill active">↩ Back to my list</button>
+                </div>
                 <div class="table-container" id="table-view">
                     <table id="valuation-table">
                         <thead>

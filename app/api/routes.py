@@ -20,7 +20,7 @@ from ..services.data_service import (
 )
 from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
 from ..providers.bcb_provider import get_macro_rates
-from ..services.index_service import get_index_composition
+from ..services.index_service import fetch_and_store_indices, get_index_composition
 from ..services.news_service import (
     fetch_and_store_news,
     get_ticker_news_history,
@@ -99,14 +99,42 @@ def get_macro():
     """Returns live Brazilian macro rates (Selic, CDI, IPCA 12m) from BCB SGS."""
     return get_macro_rates()
 
+@router.get("/indices/{name}")
+def get_index_details(name: str, refresh: bool = False):
+    """Returns real B3 constituents, weights, target tab, and last_updated for an index."""
+    idx_upper = (name or "IBOV").strip().upper()
+    if refresh:
+        fetch_and_store_indices(force=True)
+    records = get_index_composition(idx_upper)
+    last_updated = None
+    if records and records[0].get("last_updated") is not None:
+        lu = records[0]["last_updated"]
+        last_updated = lu.isoformat() if hasattr(lu, "isoformat") else str(lu)
+    target_tab = "br-fiis" if idx_upper == "IFIX" else "br-stocks"
+    return {
+        "index": idx_upper,
+        "target_tab": target_tab,
+        "count": len(records),
+        "last_updated": last_updated,
+        "constituents": [
+            {"ticker": r["ticker"], "weight": r["weight"]}
+            for r in records
+        ],
+    }
+
+
 @router.get("/fiis/br")
 def get_br_fiis(
     tickers: Optional[str] = None,
+    index: Optional[str] = None,
     ntnb: float = 6.0,
     spread: float = 4.0,
-    selic: Optional[float] = None
+    selic: Optional[float] = None,
 ):
     asset_list = parse_tickers(tickers)
+    if not asset_list and index:
+        composition = get_index_composition(index)
+        asset_list = [c["ticker"] for c in composition]
     if not asset_list:
         asset_list = ["HGLG11.SA", "MXRF11.SA", "KNRI11.SA"]
 
