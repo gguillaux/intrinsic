@@ -18,7 +18,12 @@ DEFAULT_BR_FIIS = ["HGLG11.SA", "MXRF11.SA", "KNRI11.SA", "XPLG11.SA"]
 DEFAULT_US_REITS = ["O", "SPG", "PLD", "VNQ"]
 
 # --- B3 Index Names ---
-B3_INDICES = ["IBOV", "IFIX", "SMLL", "IDIV", "IBRX", "IBRA", "IFNC", "IGC", "IEEX", "IGCX"]
+B3_INDICES = [
+    "IBOV", "IFIX", "IDIV", "SMLL", "IBRA", "IBRX", "IBXL",
+    "ICO2", "ICON", "IEEX", "IFNC", "IGC", "IGCT", "IGCX",
+    "IGNM", "IMAT", "IMOB", "INDX", "ISEE", "ITAG", "IVBX",
+    "MLCX", "UTIL",
+]
 
 # --- Macroeconomic Defaults ---
 DEFAULT_NTNB_RATE = 6.0    # NTN-B 10Y coupon rate (%)
