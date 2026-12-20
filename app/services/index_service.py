@@ -27,6 +27,11 @@ _B3_CODE_MAP = {
     "SMLL": "SMLL",
     "IDIV": "IDIV",
     "IBRX": "IBXX",
+    "IBRA": "IBRA",
+    "IFNC": "IFNC",
+    "IGC": "IGCX",
+    "IEEX": "IEEX",
+    "IGCX": "IGCX",
 }
 _FALLBACK_DATA: Dict[str, List[Tuple[str, float]]] = {
     "IBOV": [("VALE3.SA", 12.5), ("ITUB4.SA", 8.2), ("PETR4.SA", 7.5), ("WEGE3.SA", 3.1), ("ABEV3.SA", 2.8)],
