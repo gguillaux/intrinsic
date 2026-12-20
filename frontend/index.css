@@ -1591,3 +1591,115 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     font-size: 0.84rem;
     color: var(--text-primary);
 }
+
+/* --- B3 Indices Interactive Weight Doughnut Chart --- */
+.indices-chart-card {
+    margin-top: 1.25rem;
+    padding: 1rem 1.15rem;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+}
+.indices-chart-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+    padding-bottom: 0.55rem;
+    border-bottom: 1px solid var(--border);
+}
+.indices-chart-title {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--accent, #ff9900);
+    margin-right: 0.75rem;
+}
+.indices-chart-stats {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+.indices-chart-modes {
+    display: flex;
+    gap: 0.3rem;
+}
+.indices-chart-body {
+    display: grid;
+    grid-template-columns: 270px 1fr;
+    gap: 1.25rem;
+    align-items: center;
+}
+@media (max-width: 780px) {
+    .indices-chart-body {
+        grid-template-columns: 1fr;
+    }
+}
+.indices-doughnut-wrap {
+    position: relative;
+    height: 250px;
+    width: 100%;
+}
+.indices-doughnut-center {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    text-align: center;
+}
+.idx-center-sym {
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+.idx-center-val {
+    font-size: 0.86rem;
+    color: #00ff9f;
+    margin-top: 0.1rem;
+}
+.idx-center-sub {
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    margin-top: 0.15rem;
+}
+.indices-chart-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0.35rem 0.6rem;
+    max-height: 250px;
+    overflow-y: auto;
+}
+.idx-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    background: var(--bg-surface-hover);
+    border: 1px solid transparent;
+    padding: 0.25rem 0.45rem;
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 0.76rem;
+    cursor: pointer;
+    text-align: left;
+}
+.idx-legend-item:hover {
+    border-color: var(--accent, #ff9900);
+}
+.idx-legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.idx-legend-label {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.idx-legend-val {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+}

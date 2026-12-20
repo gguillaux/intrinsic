@@ -159,6 +159,28 @@
                         </tbody>
                     </table>
                 </div>
+
+                <!-- Interactive Index Weight Doughnut Chart -->
+                <div id="indices-chart-card" class="indices-chart-card" style="display: none;">
+                    <div class="indices-chart-header">
+                        <div>
+                            <span id="indices-chart-title" class="indices-chart-title">INDEX WEIGHT DISTRIBUTION</span>
+                            <span id="indices-chart-stats" class="indices-chart-stats"></span>
+                        </div>
+                        <div class="indices-chart-modes">
+                            <button type="button" class="news-filter-pill active" data-idx-top="15">Top 15</button>
+                            <button type="button" class="news-filter-pill" data-idx-top="25">Top 25</button>
+                            <button type="button" class="news-filter-pill" data-idx-top="0">All</button>
+                        </div>
+                    </div>
+                    <div class="indices-chart-body">
+                        <div class="indices-doughnut-wrap">
+                            <canvas id="indices-weight-doughnut"></canvas>
+                            <div id="indices-doughnut-center" class="indices-doughnut-center"></div>
+                        </div>
+                        <div id="indices-chart-legend" class="indices-chart-legend"></div>
+                    </div>
+                </div>
             </section>
 
             <!-- Data Table -->
