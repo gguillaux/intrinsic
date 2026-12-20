@@ -1,10 +1,12 @@
 import datetime
-import os
+import hmac
 import logging
+import os
+import re
 from typing import List, Optional
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..adapters.factories import DataProviderFactory, ValuationEngineFactory
 from ..core.entities import Stock
@@ -34,6 +36,21 @@ from ..models import ParsedMetricsCache
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+_TICKER_RE = re.compile(r"^[A-Z0-9.\-]{1,12}$")
+MAX_TICKERS_PER_REQUEST = 150
+
+
+def require_admin_key(x_api_key: Optional[str] = Header(default=None, alias="X-API-Key")) -> None:
+    """
+    Protects mutating/expensive endpoints when `ADMIN_API_KEY` is configured in env.
+    No-op in local dev when `ADMIN_API_KEY` is unset.
+    """
+    expected = os.getenv("ADMIN_API_KEY", "").strip()
+    if not expected:
+        return
+    if not x_api_key or not hmac.compare_digest(x_api_key.strip(), expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key.")
+
 # --- Real Intrinsic Valuation Endpoint ---
 @router.get("/valuation/{ticker}")
 def get_valuation(
@@ -60,14 +77,23 @@ def get_valuation(
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
         logger.error("Valuation failed for %s: %s", ticker, e)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Internal valuation error.")
 
 # --- LEGACY Endpoints for Frontend Table Views ---
 
-def parse_tickers(tickers: str) -> List[str]:
+def parse_tickers(tickers: Optional[str]) -> List[str]:
     if not tickers:
         return []
-    return [t.strip().upper() for t in tickers.split(",") if t.strip()]
+    result: List[str] = []
+    seen = set()
+    for raw in tickers.split(","):
+        t = raw.strip().upper()
+        if t and _TICKER_RE.match(t) and t not in seen:
+            seen.add(t)
+            result.append(t)
+            if len(result) >= MAX_TICKERS_PER_REQUEST:
+                break
+    return result
 
 @router.get("/stocks/br")
 def get_br_stocks(tickers: Optional[str] = None, index: Optional[str] = "IBOV"):
@@ -100,10 +126,15 @@ def get_macro():
     return get_macro_rates()
 
 @router.get("/indices/{name}")
-def get_index_details(name: str, refresh: bool = False):
+def get_index_details(
+    name: str,
+    refresh: bool = False,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+):
     """Returns real B3 constituents, weights, target tab, and last_updated for an index."""
     idx_upper = (name or "IBOV").strip().upper()
     if refresh:
+        require_admin_key(x_api_key)
         fetch_and_store_indices(force=True)
     records = get_index_composition(idx_upper)
     last_updated = None
@@ -245,8 +276,11 @@ def get_news_proventos_calendar(
     index: Optional[str] = None,
     days_back: int = 30,
     refresh: bool = False,
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ):
     """Returns upcoming & recent dividends/proventos for BR (Fundamentus) or US (yfinance, 30% withholding)."""
+    if refresh:
+        require_admin_key(x_api_key)
     if (market or "BR").strip().upper() == "US":
         from ..config import DEFAULT_US_REITS, DEFAULT_US_STOCKS
         us_tickers = [t.strip().upper() for t in (watch or "").split(",") if t.strip()]
@@ -268,7 +302,7 @@ class NewsEnrichRequest(BaseModel):
     market: str = "BR"
 
 
-@router.post("/news/enrich")
+@router.post("/news/enrich", dependencies=[Depends(require_admin_key)])
 def enrich_news_tickers(req: NewsEnrichRequest):
     """On-demand fetches and caches fundamentals for uncached tickers shown in the News tab."""
     is_us = (req.market or "BR").strip().upper() == "US"
@@ -276,7 +310,7 @@ def enrich_news_tickers(req: NewsEnrichRequest):
     seen = set()
     for raw in req.tickers:
         t = raw.strip().upper()
-        if not t:
+        if not t or not _TICKER_RE.match(t):
             continue
         if not is_us and not t.endswith(".SA"):
             t = f"{t}.SA"
@@ -299,14 +333,14 @@ def enrich_news_tickers(req: NewsEnrichRequest):
     return {"status": "ok", "fetched": len(cleaned), "tickers": cleaned}
 
 class CacheConfigRequest(BaseModel):
-    hours: int
+    hours: int = Field(..., ge=1, le=720)
 
-@router.post("/cache/config")
+@router.post("/cache/config", dependencies=[Depends(require_admin_key)])
 async def update_cache_config(req: CacheConfigRequest):
     update_cache_expiration(req.hours)
     return {"status": "success", "cache_hours": req.hours}
 
-@router.post("/cache/clear")
+@router.post("/cache/clear", dependencies=[Depends(require_admin_key)])
 async def clear_cache():
     ParsedMetricsCache.delete().execute()
     return {"status": "success", "message": "Cache cleared"}

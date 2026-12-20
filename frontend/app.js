@@ -1076,7 +1076,7 @@ document.addEventListener('DOMContentLoaded', () => {
             else if (config.type === 'reit' && currentTab === 'br-fiis') colspan = 17;
             else if (config.type === 'reit') colspan = 6;
             else if (config.type === 'news') colspan = 7;
-            tableBody.innerHTML = `<tr><td colspan="${colspan}" class="bad-metric" style="text-align: center;">Error fetching data: ${error.message}</td></tr>`;
+            tableBody.innerHTML = `<tr><td colspan="${colspan}" class="bad-metric" style="text-align: center;">Error fetching data: ${escapeHTML(error.message)}</td></tr>`;
             tableContainer.style.display = 'block';
         } finally {
             loader.style.display = 'none';
@@ -1635,6 +1635,17 @@ document.addEventListener('DOMContentLoaded', () => {
         return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    function safeUrl(raw) {
+        if (!raw) return '#';
+        try {
+            const parsed = new URL(String(raw), window.location.origin);
+            if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+                return escapeHTML(parsed.href);
+            }
+        } catch { /* fall through */ }
+        return '#';
+    }
+
     function getFilteredData() {
         const globalTerm = searchInput.value.trim().toLowerCase();
         
@@ -2109,7 +2120,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${assetHtml}${instTag}</td>
                     <td class="news-context-cell" style="white-space:nowrap"${ctxTip}>${escapeHTML(item.parsedContext || '-')}</td>
                     <td class="${reactionClass}" style="white-space:nowrap">${reactionHtml}</td>
-                    <td><a href="${item.link}" target="_blank" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}${proventoBadge}${insiderBadge}</td>
+                    <td><a href="${safeUrl(item.link)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-primary); text-decoration:underline;">${escapeHTML(item.parsedHeadline || '-')}</a>${corrTag}${proventoBadge}${insiderBadge}</td>
                     <td style="white-space:nowrap"><span class="news-cat-chip ${catInfo.cls}">${catInfo.icon} ${catInfo.label}</span> <span style="color:var(--accent)">${escapeHTML(item.parsedType || '-')}</span></td>
                 </tr>`;
             }
@@ -2477,7 +2488,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <span>${escapeHTML(dt)}</span>
                             <span class="news-cat-chip cat-${cat}">${icon} ${escapeHTML(cat)}</span>
                         </div>
-                        <a href="${it.link}" target="_blank" class="drawer-timeline-link">${escapeHTML(it.news_type || it.title || '-')}</a>
+                        <a href="${safeUrl(it.link)}" target="_blank" rel="noopener noreferrer" class="drawer-timeline-link">${escapeHTML(it.news_type || it.title || '-')}</a>
                     </div>`;
                 }).join('');
             }
@@ -3639,7 +3650,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             aboutLoaded = true;
         } catch (error) {
-            aboutContent.innerHTML = `<div style="text-align: center; padding: 3rem; color: var(--danger);">Error loading documentation: ${error.message}</div>`;
+            aboutContent.innerHTML = `<div style="text-align: center; padding: 3rem; color: var(--danger);">Error loading documentation: ${escapeHTML(error.message)}</div>`;
         }
     }
 });

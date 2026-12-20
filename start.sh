@@ -15,15 +15,17 @@ sleep 1
 cd "$(dirname "$0")"
 source venv/bin/activate
 
+HOST="${HOST:-127.0.0.1}"
+
 # Start Backend
-echo "Starting Backend (uvicorn) on port 8000..."
-uvicorn app.main:app --host 0.0.0.0 --port 8000 &
+echo "Starting Backend (uvicorn) on ${HOST}:8000..."
+uvicorn app.main:app --host "${HOST}" --port 8000 &
 BACKEND_PID=$!
 
 # Start Frontend
-echo "Starting Frontend (python http.server) on port 3000..."
+echo "Starting Frontend on ${HOST}:3000..."
 cd frontend
-python3 ../scripts/serve_frontend.py 3000 &
+HOST="${HOST}" python3 ../scripts/serve_frontend.py 3000 &
 FRONTEND_PID=$!
 
 echo ""

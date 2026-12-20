@@ -162,7 +162,7 @@ def parse_provento_text(text: str) -> Optional[Dict[str, Any]]:
 
 def _fetch_single_ticker_proventos(ticker: str) -> List[Dict[str, Any]]:
     clean = ticker.strip().upper().removesuffix(".SA")
-    if not clean:
+    if not clean or not re.match(r"^[A-Z0-9]{4,6}$", clean):
         return []
     is_fii = clean.endswith("11")
     url = (_FII_PROVENTOS_URL if is_fii else _STOCK_PROVENTOS_URL).format(papel=clean)

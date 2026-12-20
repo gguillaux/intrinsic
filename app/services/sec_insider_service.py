@@ -110,12 +110,15 @@ def _float(elem: Optional[ET.Element], path: str) -> Optional[float]:
         return None
 
 
+_MAX_FORM4_XML_BYTES = 2_000_000
+
+
 def parse_form4_xml(xml_text: str) -> List[Dict[str, Any]]:
     """
     Pure parser for SEC Form 4 XML (`ownershipDocument`).
     Returns a list of non-derivative transaction dicts.
     """
-    if not xml_text:
+    if not xml_text or len(xml_text) > _MAX_FORM4_XML_BYTES:
         return []
     try:
         root = ET.fromstring(xml_text)
