@@ -346,14 +346,66 @@ FII_RANKING_INDICATORS = [
     {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 0.10},
 ]
 
+def compute_us_reit_ffo_metrics(
+    price: Optional[float],
+    shares: Optional[float],
+    net_income: Optional[float],
+    depreciation_amortization: Optional[float],
+    annual_dps: Optional[float] = None,
+) -> Dict[str, Optional[float]]:
+    """
+    Approximates FFO-based valuation metrics for US REITs using:
+        FFO ≈ Net Income + Depreciation & Amortization
+
+    Returns dict with keys: ffo_cota, p_ffo, ffo_yield, ffo_payout.
+    """
+    empty: Dict[str, Optional[float]] = {
+        "ffo_cota": None,
+        "p_ffo": None,
+        "ffo_yield": None,
+        "ffo_payout": None,
+    }
+    if (
+        price is None
+        or shares is None
+        or net_income is None
+        or price <= 0
+        or shares <= 0
+    ):
+        return empty
+
+    ffo = float(net_income) + float(depreciation_amortization or 0.0)
+    ffo_per_share = ffo / float(shares)
+    result: Dict[str, Optional[float]] = {
+        "ffo_cota": round(ffo_per_share, 4),
+        "p_ffo": None,
+        "ffo_yield": None,
+        "ffo_payout": None,
+    }
+
+    if ffo_per_share > 0:
+        result["p_ffo"] = round(float(price) / ffo_per_share, 2)
+        result["ffo_yield"] = round((ffo_per_share / float(price)) * 100.0, 2)
+        if annual_dps is not None and annual_dps > 0:
+            result["ffo_payout"] = round((float(annual_dps) / ffo_per_share) * 100.0, 1)
+
+    return result
+
+
 # US REIT ranking indicators:
-# Based on the ratios available from yfinance and displayed in the US REITs tab:
-# P/VPA (priceToBook), P/A (priceToAssets), and Dividend Yield.
+# Balanced across cash generation (FFO Yield, P/FCF), valuation (P/VP, P/A),
+# balance-sheet safety (Net Debt/EBITDA, FFO Payout), dividend growth (DY CAGR),
+# and income (Dividend Yield uncapped — yield traps are flagged visually).
 # Sum of weights = 1.00
 US_REIT_RANKING_INDICATORS = [
-    {"key": "p_vpa",          "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 0.40},
-    {"key": "p_a",            "filter": lambda v: v is not None and v > 0,            "asc": True,  "weight": 0.30, "neutral_if_missing": True},
-    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,            "asc": False, "weight": 0.30},
+    {"key": "ffo_yield",      "filter": lambda v: v is not None and v > 0,                                                   "asc": False, "weight": 0.25, "neutral_if_missing": True},
+    {"key": "p_fcf",          "filter": lambda v: v is not None and v > 0,                                                   "asc": True,  "weight": 0.10, "neutral_if_missing": True},
+    {"key": "p_vpa",          "filter": lambda v: v is not None and v > 0,                                                   "asc": True,  "weight": 0.15},
+    {"key": "p_a",            "filter": lambda v: v is not None and v > 0,                                                   "asc": True,  "weight": 0.05, "neutral_if_missing": True},
+    {"key": "debt_ebit",      "filter": lambda v: v is not None and isinstance(v, (int, float)) and math.isfinite(v) and v >= 0, "asc": True,  "weight": 0.15, "neutral_if_missing": True},
+    {"key": "ffo_payout",     "filter": lambda v: v is not None and 0 < v <= 150,                                            "asc": True,  "weight": 0.10, "neutral_if_missing": True},
+    {"key": "dy_cagr",        "filter": lambda v: v is not None,                                                             "asc": False, "weight": 0.10, "neutral_if_missing": True},
+    {"key": "dividend_yield", "filter": lambda v: v is not None and v > 0,                                                   "asc": False, "weight": 0.10},
 ]
 
 # FIIs trading less than this (R$/day, 2-month average) are shown but not ranked.

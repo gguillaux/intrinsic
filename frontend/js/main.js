@@ -146,8 +146,16 @@ export async function loadTabData(tabId) {
     if (tabId === 'br-stocks' || tabId === 'us-stocks') {
         if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'block';
         if (dom.viewToggleBtn) dom.viewToggleBtn.style.display = 'inline-block';
+        if (dom.hideMreitsToggle) dom.hideMreitsToggle.style.display = 'none';
     } else {
         if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
+        if (dom.hideMreitsToggle) {
+            dom.hideMreitsToggle.style.display = tabId === 'us-reits' ? 'inline-block' : 'none';
+            if (tabId === 'us-reits') {
+                dom.hideMreitsToggle.classList.toggle('active', state.hideMreits);
+                dom.hideMreitsToggle.textContent = state.hideMreits ? '🏠 mREITs HIDDEN' : '🏠 HIDE mREITs';
+            }
+        }
         if (dom.viewToggleBtn) {
             dom.viewToggleBtn.style.display = (tabId === 'us-reits' || tabId === 'br-fiis') ? 'inline-block' : 'none';
         }
@@ -199,7 +207,7 @@ export async function loadTabData(tabId) {
     } catch (error) {
         if (error.name === 'AbortError') return;
         let colspan = 17;
-        if (config.type === 'reit' && tabId !== 'br-fiis') colspan = 6;
+        if (config.type === 'reit' && tabId !== 'br-fiis') colspan = 15;
         else if (config.type === 'news') colspan = 7;
         dom.tableBody.innerHTML = `<tr><td colspan="${colspan}" class="bad-metric" style="text-align: center;">Error fetching data: ${escapeHTML(error.message)}</td></tr>`;
     } finally {
@@ -290,6 +298,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
             exportDataToCSV(state.currentData, TAB_CONFIG[state.currentTab].type);
+        });
+    }
+    if (dom.hideMreitsToggle) {
+        dom.hideMreitsToggle.addEventListener('click', () => {
+            state.hideMreits = !state.hideMreits;
+            localStorage.setItem('us_reits_hide_mreits', String(state.hideMreits));
+            dom.hideMreitsToggle.classList.toggle('active', state.hideMreits);
+            dom.hideMreitsToggle.textContent = state.hideMreits ? '🏠 mREITs HIDDEN' : '🏠 HIDE mREITs';
+            if (state.currentTab === 'us-reits') {
+                renderTableBody(getFilteredData(), TAB_CONFIG[state.currentTab].type);
+                applyViewMode();
+            }
         });
     }
     if (dom.viewToggleBtn) {

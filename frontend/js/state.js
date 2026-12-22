@@ -11,7 +11,7 @@ export const TAB_CONFIG = {
     'br-stocks': { title: 'BR Stocks (Ações)', subtitle: 'Focus on high FCF, EPS, low Debt, P/E, and PEG < 1', type: 'stock' },
     'us-stocks': { title: 'US Stocks', subtitle: 'Focus on high FCF, EPS, low Debt, P/E, and PEG < 1', type: 'stock' },
     'br-fiis': { title: 'BR FIIs (REITs)', subtitle: 'Focus on Dividend Yield, P/VPA, and 52W Price Range', type: 'reit' },
-    'us-reits': { title: 'US REITs', subtitle: 'Focus on Dividend Yield, P/VPA, and Price/Assets', type: 'reit' },
+    'us-reits': { title: 'US REITs', subtitle: 'Focus on FFO Yield, P/FFO, Payout, Leverage, and Dividend Growth', type: 'reit' },
     'b3-indices': { title: 'Market Indices Explorer', subtitle: 'Explore B3 & US index constituents, weights, and load into any tab', type: 'config' },
     'market-news': { title: 'Market News Feed', subtitle: 'Latest corporate and economic announcements (B3)', type: 'news' },
     'about-app': { title: 'About Intrinsic', subtitle: 'Architecture, Methodology & Documentation', type: 'about' },
@@ -28,6 +28,7 @@ export const state = {
     originalColKeys: [],
     // Temporary in-memory index view per tab (resets on reload; never touches localStorage)
     tempIndexOverride: { 'br-stocks': null, 'br-fiis': null, 'us-stocks': null, 'us-reits': null },
+    hideMreits: localStorage.getItem('us_reits_hide_mreits') === 'true',
     // News state
     currentNewsMarket: localStorage.getItem('news_market') || 'BR',
     newsWatchOnly: localStorage.getItem('news_watch_only') === 'true',
@@ -85,6 +86,7 @@ export function initDom() {
         newsProventosBtn: document.getElementById('news-proventos-btn'),
         newsAlertsBtn: document.getElementById('news-alerts-btn'),
         themeToggleBtn: document.getElementById('theme-toggle-btn'),
+        hideMreitsToggle: document.getElementById('hide-mreits-toggle'),
         viewToggleBtn: document.getElementById('view-toggle-btn'),
         valuationGrid: document.getElementById('valuation-grid'),
         manualAssetsSection: document.getElementById('manual-assets-section'),

@@ -2,6 +2,7 @@
 YFinance data provider strategy implementation.
 """
 import logging
+import re
 import threading
 import time
 from typing import Dict, Any, Optional, List, Tuple
@@ -15,6 +16,7 @@ from ..domain.calculations import (
     compute_eps_cagr,
     compute_peg,
     compute_roic,
+    compute_us_reit_ffo_metrics,
     is_financial_institution,
 )
 
@@ -522,6 +524,7 @@ class YFinanceProvider(MetricsProvider):
             resolve_peg(data, fin, info)
 
             # Magic Formula inputs (EBIT/EV and Greenblatt ROC) + Real ROIC
+            qf = None
             try:
                 qf = getattr(yf_ticker, "quarterly_financials", None)
                 roic_val = compute_stock_roic(ticker, data, info, fin, qf, bs)
@@ -539,6 +542,9 @@ class YFinanceProvider(MetricsProvider):
                     data["fx_pair"] = mf_inputs["fx_pair"]
             except Exception as e:
                 logger.warning("Magic Formula calculation failed for %s: %s", ticker, e)
+
+            if kwargs.get("is_us_reit"):
+                populate_us_reit_metrics(ticker, data, yf_ticker, info, fin, qf)
 
         except Exception as e:
             logger.error("YFinanceProvider.fetch_stock failed for %s: %s", ticker, e)
@@ -602,6 +608,107 @@ class YFinanceProvider(MetricsProvider):
 
         except Exception as e:
             logger.error("YFinanceProvider.fetch_reit failed for %s: %s", ticker, e)
+
+
+def _extract_ttm_or_annual(
+    quarterly_df: Any, annual_df: Any, row_names: List[str]
+) -> Optional[float]:
+    """Sums the 4 most recent quarters for the first matching row, else latest annual value."""
+    if quarterly_df is not None and hasattr(quarterly_df, "index") and hasattr(quarterly_df, "columns") and len(quarterly_df.columns) > 0:
+        for row_name in row_names:
+            if row_name in quarterly_df.index:
+                vals = quarterly_df.loc[row_name].dropna()
+                if len(vals) >= 4:
+                    return float(vals.iloc[:4].sum())
+    if annual_df is not None and hasattr(annual_df, "index") and hasattr(annual_df, "columns") and len(annual_df.columns) > 0:
+        for row_name in row_names:
+            if row_name in annual_df.index:
+                vals = annual_df.loc[row_name].dropna()
+                if len(vals) > 0:
+                    return float(vals.iloc[0])
+    return None
+
+
+def populate_us_reit_metrics(
+    ticker: str,
+    data: Dict[str, Any],
+    yf_ticker: Any,
+    info: Dict[str, Any],
+    fin: Any,
+    qf: Any,
+) -> None:
+    """Enriches US REIT stock metrics with segment, 52W range, DY CAGR, and FFO approximations."""
+    try:
+        raw_industry = info.get("industry") or ""
+        if raw_industry:
+            seg = re.sub(r"^reit\s*[-—–]\s*", "", raw_industry.strip(), flags=re.IGNORECASE).strip()
+            if seg:
+                data["segmento"] = seg
+
+        low_52w = info.get("fiftyTwoWeekLow")
+        if low_52w is not None:
+            data["min_52w"] = round(float(low_52w), 2)
+        high_52w = info.get("fiftyTwoWeekHigh")
+        if high_52w is not None:
+            data["max_52w"] = round(float(high_52w), 2)
+        change_52w = info.get("52WeekChange")
+        if change_52w is not None:
+            data["val_12m"] = round(float(change_52w) * 100.0, 2)
+
+        try:
+            cagr = compute_dividend_cagr(getattr(yf_ticker, "dividends", None), years=3)
+            if cagr is not None:
+                data["dy_cagr"] = cagr
+        except Exception as e:
+            logger.debug("US REIT dividend CAGR failed for %s: %s", ticker, e)
+
+        price = data.get("price")
+        fast_info = getattr(yf_ticker, "fast_info", None)
+        shares = (
+            info.get("sharesOutstanding")
+            or getattr(fast_info, "shares", None)
+            or info.get("impliedSharesOutstanding")
+        )
+
+        net_income = _extract_ttm_or_annual(
+            qf, fin, ["Net Income Common Stockholders", "Net Income"]
+        )
+        qcf = None
+        acf = None
+        try:
+            qcf = getattr(yf_ticker, "quarterly_cashflow", None)
+        except Exception:
+            pass
+        try:
+            acf = getattr(yf_ticker, "cashflow", None)
+        except Exception:
+            pass
+
+        da_rows = [
+            "Depreciation And Amortization",
+            "Depreciation Amortization Depletion",
+            "Depreciation",
+        ]
+        da_val = _extract_ttm_or_annual(qcf, acf, da_rows)
+        if da_val is None:
+            da_val = _extract_ttm_or_annual(qf, fin, da_rows)
+
+        annual_dps = info.get("trailingAnnualDividendRate") or info.get("dividendRate")
+        if (annual_dps is None or annual_dps <= 0) and price and data.get("dividend_yield"):
+            annual_dps = float(price) * (float(data["dividend_yield"]) / 100.0)
+
+        ffo_metrics = compute_us_reit_ffo_metrics(
+            price=float(price) if price is not None else None,
+            shares=float(shares) if shares is not None else None,
+            net_income=net_income,
+            depreciation_amortization=da_val,
+            annual_dps=float(annual_dps) if annual_dps is not None else None,
+        )
+        for k, v in ffo_metrics.items():
+            if v is not None:
+                data[k] = v
+    except Exception as e:
+        logger.warning("US REIT enrichment failed for %s: %s", ticker, e)
 
 
 def clean_price_series(closes: "pd.Series") -> Optional["pd.Series"]:

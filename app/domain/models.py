@@ -38,6 +38,7 @@ class StockMetrics:
     vp_cota: Optional[float] = None
     ffo_yield: Optional[float] = None
     ffo_cota: Optional[float] = None
+    p_ffo: Optional[float] = None
     ffo_payout: Optional[float] = None      # Rend. distribuído / FFO (12m), %
     liquidez: Optional[float] = None        # Average daily traded volume (R$, 2 months)
     cap_rate: Optional[float] = None

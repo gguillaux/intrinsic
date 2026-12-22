@@ -51,6 +51,12 @@ export function getFilteredData() {
             }
         }
 
+        // 0b. Hide Mortgage REITs (mREITs) toggle for US REITs
+        if (state.currentTab === 'us-reits' && state.hideMreits) {
+            const seg = (item.segmento || item.industry || '').toLowerCase();
+            if (seg.includes('mortgage')) return false;
+        }
+
         // 1. Global Search Filter
         if (globalTerm) {
             let searchStr = '';
@@ -230,8 +236,16 @@ export function renderTableHeaders(type) {
                 <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
                 <th data-sort="price">Price${getIcon('price')}</th>
                 <th data-sort="dividend_yield">Div. Yield${getIcon('dividend_yield')}</th>
+                <th data-sort="p_ffo">P/FFO${getIcon('p_ffo')}</th>
+                <th data-sort="ffo_yield">FFO Yield${getIcon('ffo_yield')}</th>
+                <th data-sort="ffo_payout">FFO Payout${getIcon('ffo_payout')}</th>
+                <th data-sort="p_fcf">P/FCF${getIcon('p_fcf')}</th>
                 <th data-sort="p_vpa">P/VPA${getIcon('p_vpa')}</th>
                 <th data-sort="p_a">P/A${getIcon('p_a')}</th>
+                <th data-sort="dy_cagr">Div. CAGR(3y)${getIcon('dy_cagr')}</th>
+                <th data-sort="debt_ebit">Net Debt/EBITDA${getIcon('debt_ebit')}</th>
+                <th data-sort="roe">ROE${getIcon('roe')}</th>
+                <th data-sort="val_12m">Val.(12M)${getIcon('val_12m')}</th>
                 <th>Links</th>
             `;
 
@@ -240,8 +254,16 @@ export function renderTableHeaders(type) {
                 <th>${getFilterInput('ticker')}</th>
                 <th>${getFilterInput('price')}</th>
                 <th>${getFilterInput('dividend_yield')}</th>
+                <th>${getFilterInput('p_ffo')}</th>
+                <th>${getFilterInput('ffo_yield')}</th>
+                <th>${getFilterInput('ffo_payout')}</th>
+                <th>${getFilterInput('p_fcf')}</th>
                 <th>${getFilterInput('p_vpa')}</th>
                 <th>${getFilterInput('p_a')}</th>
+                <th>${getFilterInput('dy_cagr')}</th>
+                <th>${getFilterInput('debt_ebit')}</th>
+                <th>${getFilterInput('roe')}</th>
+                <th>${getFilterInput('val_12m')}</th>
                 <th></th>
             `;
         }
@@ -417,7 +439,7 @@ export function sortData() {
 export function renderTableBody(data, type) {
     if (!data || data.length === 0) {
         let cols = 17;
-        if (type === 'reit' && state.currentTab !== 'br-fiis') cols = 6;
+        if (type === 'reit' && state.currentTab !== 'br-fiis') cols = 15;
         else if (type === 'news') cols = 7;
         dom.tableBody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; color: var(--text-secondary)">NO DATA FOUND_</td></tr>`;
         return;
@@ -518,6 +540,15 @@ export function renderTableBody(data, type) {
         let nameSub = escapeHTML(item.name ? item.name : 'Unknown');
         if (state.currentTab === 'br-fiis' && item.segmento) {
             nameSub += ` • ${escapeHTML(item.segmento)}`;
+        } else if (state.currentTab === 'us-reits') {
+            const seg = item.segmento || '';
+            if (seg) {
+                nameSub += ` • ${escapeHTML(seg)}`;
+            }
+            const segLower = (seg || item.industry || '').toLowerCase();
+            if (segLower.includes('mortgage')) {
+                nameSub += ` <span class="mreit-tag" title="Mortgage REIT (mREIT) — debt/interest-rate sensitive">mREIT</span>`;
+            }
         }
         let rowHTML = "";
 
@@ -660,15 +691,73 @@ export function renderTableBody(data, type) {
                     ${getExternalLinksHTML(item.ticker)}
                 `;
             } else {
-                const dyClass = (item.dividend_yield > 6) ? 'good-metric' : '';
-                const pVpaClass = (item.p_vpa < 1 && item.p_vpa > 0) ? 'good-metric' : (item.p_vpa > 1.2 ? 'bad-metric' : '');
+                const isYieldTrap = item.dividend_yield != null && item.dividend_yield > 14;
+                const isUncoveredPayout = item.ffo_payout != null && item.ffo_payout > 100;
+                let dyClass = '';
+                let dyTitle = '';
+                let dyDisplay = formatPercent(item.dividend_yield);
+                if (isYieldTrap) {
+                    dyClass = 'yield-trap-metric';
+                    dyTitle = isUncoveredPayout
+                        ? `Possible Yield Trap: DY > 14% and FFO Payout ${item.ffo_payout.toFixed(1)}% (> 100%)`
+                        : 'Possible Yield Trap: DY > 14%';
+                    dyDisplay = `${dyDisplay} ⚠`;
+                } else if (item.dividend_yield != null && item.dividend_yield > 5) {
+                    dyClass = 'good-metric';
+                }
 
-                const paClass = (item.p_a != null && item.p_a < 1) ? 'good-metric' : (item.p_a != null && item.p_a > 3 ? 'bad-metric' : '');
+                const pFfoClass = (item.p_ffo != null && item.p_ffo > 0 && item.p_ffo <= 15)
+                    ? 'good-metric'
+                    : ((item.p_ffo != null && (item.p_ffo > 25 || item.p_ffo < 0)) ? 'bad-metric' : '');
+                const ffoYieldClass = (item.ffo_yield != null && item.ffo_yield > 6)
+                    ? 'good-metric'
+                    : ((item.ffo_yield != null && item.ffo_yield < 0) ? 'bad-metric' : '');
+
+                let payoutClass = '';
+                let payoutTitle = '';
+                let payoutDisplay = formatPercent(item.ffo_payout);
+                if (isUncoveredPayout) {
+                    payoutClass = 'yield-trap-metric';
+                    payoutTitle = 'Uncovered dividend: FFO Payout > 100%';
+                    payoutDisplay = `${payoutDisplay} ⚠`;
+                } else if (item.ffo_payout != null && item.ffo_payout > 0 && item.ffo_payout <= 85) {
+                    payoutClass = 'good-metric';
+                }
+
+                const pFcfClass = (item.p_fcf != null && item.p_fcf > 0 && item.p_fcf <= 15)
+                    ? 'good-metric'
+                    : ((item.p_fcf != null && (item.p_fcf > 25 || item.p_fcf < 0)) ? 'bad-metric' : '');
+                const pVpaClass = (item.p_vpa != null && item.p_vpa < 1 && item.p_vpa > 0)
+                    ? 'good-metric'
+                    : ((item.p_vpa != null && item.p_vpa > 1.2) ? 'bad-metric' : '');
+                const paClass = (item.p_a != null && item.p_a < 1)
+                    ? 'good-metric'
+                    : ((item.p_a != null && item.p_a > 3) ? 'bad-metric' : '');
+                const dyCagrClass = (item.dy_cagr != null && item.dy_cagr > 0)
+                    ? 'good-metric'
+                    : ((item.dy_cagr != null && item.dy_cagr < 0) ? 'bad-metric' : '');
+                const debtEbitClass = (item.debt_ebit != null && item.debt_ebit >= 0 && item.debt_ebit < 5)
+                    ? 'good-metric'
+                    : ((item.debt_ebit != null && item.debt_ebit > 8) ? 'bad-metric' : '');
+                const roeClass = (item.roe != null && item.roe > 10)
+                    ? 'good-metric'
+                    : ((item.roe != null && item.roe < 0) ? 'bad-metric' : '');
+                const val12mClass = (item.val_12m != null && item.val_12m > 0)
+                    ? 'good-metric'
+                    : ((item.val_12m != null && item.val_12m < 0) ? 'bad-metric' : '');
 
                 rowHTML += `
-                    <td class="${dyClass}">${formatPercent(item.dividend_yield)}</td>
+                    <td class="${dyClass}"${dyTitle ? ` title="${escapeHTML(dyTitle)}"` : ''}>${dyDisplay}</td>
+                    <td class="${pFfoClass}" title="Price / FFO (approx. Net Income + D&amp;A)">${formatNumber(item.p_ffo)}</td>
+                    <td class="${ffoYieldClass}" title="FFO Yield: FFO per share / Price">${formatPercent(item.ffo_yield)}</td>
+                    <td class="${payoutClass}"${payoutTitle ? ` title="${escapeHTML(payoutTitle)}"` : ''}>${payoutDisplay}</td>
+                    <td class="${pFcfClass}">${formatNumber(item.p_fcf)}</td>
                     <td class="${pVpaClass}">${formatNumber(item.p_vpa)}</td>
                     <td class="${paClass}">${formatNumber(item.p_a)}</td>
+                    <td class="${dyCagrClass}">${formatPercent(item.dy_cagr)}</td>
+                    <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
+                    <td class="${roeClass}">${formatPercent(item.roe)}</td>
+                    <td class="${val12mClass}">${formatPercent(item.val_12m)}</td>
                     ${getExternalLinksHTML(item.ticker)}
                 `;
             }

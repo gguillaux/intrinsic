@@ -50,11 +50,19 @@ const BR_FII_COLS = [
 
 const US_REIT_COLS = [
     { key: 'final_rank',     header: 'Rank',               get: it => it.final_rank },
-    { key: 'ticker',         header: 'Ticker',             get: it => it.ticker, extra: [{ header: 'Name', get: it => it.name || 'Unknown' }] },
+    { key: 'ticker',         header: 'Ticker',             get: it => it.ticker, extra: [{ header: 'Name', get: it => it.name || 'Unknown' }, { header: 'Segmento', get: it => it.segmento }] },
     { key: 'price',          header: 'Price',              get: it => it.price },
     { key: 'dividend_yield', header: 'Dividend Yield (%)', get: it => it.dividend_yield },
+    { key: 'p_ffo',          header: 'P/FFO',              get: it => it.p_ffo },
+    { key: 'ffo_yield',      header: 'FFO Yield (%)',      get: it => it.ffo_yield },
+    { key: 'ffo_payout',     header: 'FFO Payout (%)',     get: it => it.ffo_payout },
+    { key: 'p_fcf',          header: 'P/FCF',              get: it => it.p_fcf },
     { key: 'p_vpa',          header: 'P/VPA',              get: it => it.p_vpa },
     { key: 'p_a',            header: 'P/A',                get: it => it.p_a },
+    { key: 'dy_cagr',        header: 'Div. CAGR (3y) (%)', get: it => it.dy_cagr },
+    { key: 'debt_ebit',      header: 'Net Debt/EBITDA',    get: it => it.debt_ebit },
+    { key: 'roe',            header: 'ROE (%)',            get: it => it.roe },
+    { key: 'val_12m',        header: 'Val. (12M) (%)',     get: it => it.val_12m },
 ];
 
 function applySavedColumnOrder(cols) {

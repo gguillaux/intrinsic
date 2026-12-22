@@ -409,6 +409,31 @@ tbody tr:hover .name-sub {
     font-weight: 700;
 }
 
+.yield-trap-metric {
+    color: var(--c-orange);
+    font-weight: 700;
+}
+
+.mreit-tag {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.05rem 0.3rem;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--c-yellow);
+    border: 1px solid var(--c-yellow);
+    border-radius: 3px;
+    vertical-align: middle;
+}
+
+#hide-mreits-toggle.active {
+    background: var(--c-orange);
+    color: var(--c-black);
+    border-color: var(--c-orange);
+    font-weight: 700;
+}
+
 .bad-metric {
     color: var(--danger);
 }
