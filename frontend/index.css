@@ -1573,6 +1573,13 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
 }
 
 /* --- B3 Indices Explorer & Temporary Override Banner --- */
+.indices-explorer {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    z-index: 3;
+    padding: 1.5rem 2rem 2rem;
+}
 .indices-top-bar, .indices-sub-bar {
     display: flex;
     justify-content: space-between;
@@ -1593,7 +1600,7 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: #00ff9f;
 }
 .indices-table-wrap {
-    max-height: 62vh;
+    max-height: 44vh;
     overflow-y: auto;
     border: 1px solid var(--border);
 }
