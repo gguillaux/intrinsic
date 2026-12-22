@@ -32,7 +32,6 @@ from ..services.chat_service import (
     MAX_CONTEXT_PAYLOAD_BYTES,
     build_oauth_authorize_url,
     complete_oauth_callback,
-    exchange_openrouter_code,
     list_providers,
     render_oauth_popup_html,
     resolve_api_key,
@@ -407,11 +406,6 @@ class ChatVerifyRequest(BaseModel):
     model: Optional[str] = Field(default=None, max_length=120)
 
 
-class OpenRouterExchangeRequest(BaseModel):
-    code: str = Field(..., min_length=1, max_length=512)
-    code_verifier: str = Field(..., min_length=32, max_length=256)
-
-
 @router.get("/chat/providers")
 def get_chat_providers():
     """Return public descriptors for supported LLM providers."""
@@ -433,16 +427,6 @@ async def verify_chat_provider(
 
     try:
         return await verify_provider_connection(req.provider, req.model, api_key)
-    except ValueError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.post("/chat/openrouter/exchange")
-async def openrouter_exchange(req: OpenRouterExchangeRequest):
-    """Exchange an OpenRouter OAuth PKCE authorization code for an API key."""
-    try:
-        key = await exchange_openrouter_code(req.code, req.code_verifier)
-        return {"key": key}
     except ValueError as e:
         raise HTTPException(status_code=502, detail=str(e))
 

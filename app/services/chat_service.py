@@ -19,7 +19,7 @@ from ..models import InsiderTrade, News, ParsedMetricsCache, Provento
 
 logger = logging.getLogger(__name__)
 
-# Hardcoded SSRF-safe provider allowlist (never accepts client-supplied URLs)
+# Hardcoded SSRF-safe allowlist of OAuth-capable LLM providers (never accepts client-supplied URLs)
 LLM_PROVIDERS: Dict[str, Dict[str, Any]] = {
     "gemini": {
         "id": "gemini",
@@ -27,32 +27,10 @@ LLM_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "protocol": "openai",
         "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
         "env_var": "GEMINI_API_KEY",
-        "auth_type": "api_key",
+        "auth_type": "oauth_or_key",
         "key_url": "https://aistudio.google.com/apikey",
         "default_model": "gemini-2.5-flash",
         "models": ["gemini-2.5-flash", "gemini-3.5-flash", "gemini-4-hydrogen", "gemini-2.0-flash"],
-    },
-    "claude": {
-        "id": "claude",
-        "label": "Claude",
-        "protocol": "anthropic",
-        "url": "https://api.anthropic.com/v1/messages",
-        "env_var": "ANTHROPIC_API_KEY",
-        "auth_type": "api_key",
-        "key_url": "https://console.anthropic.com/settings/keys",
-        "default_model": "claude-sonnet-4-20250514",
-        "models": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest", "claude-3-5-haiku-latest"],
-    },
-    "grok": {
-        "id": "grok",
-        "label": "Grok (xAI)",
-        "protocol": "openai",
-        "url": "https://api.x.ai/v1/chat/completions",
-        "env_var": "XAI_API_KEY",
-        "auth_type": "api_key",
-        "key_url": "https://console.x.ai/",
-        "default_model": "grok-3",
-        "models": ["grok-3", "grok-3-mini", "grok-4"],
     },
     "copilot": {
         "id": "copilot",
@@ -60,52 +38,13 @@ LLM_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "protocol": "openai",
         "url": "https://models.inference.ai.azure.com/chat/completions",
         "env_var": "GITHUB_TOKEN",
-        "auth_type": "api_key",
+        "auth_type": "oauth_or_key",
         "key_url": "https://github.com/settings/tokens",
         "default_model": "gpt-4o",
         "models": ["gpt-4o", "gpt-4o-mini", "o3-mini"],
     },
-    "openrouter": {
-        "id": "openrouter",
-        "label": "OpenRouter (All LLMs)",
-        "protocol": "openai",
-        "url": "https://openrouter.ai/api/v1/chat/completions",
-        "env_var": "OPENROUTER_API_KEY",
-        "auth_type": "oauth_or_key",
-        "key_url": "https://openrouter.ai/keys",
-        "default_model": "google/gemini-2.5-flash",
-        "models": [
-            "google/gemini-2.5-flash",
-            "anthropic/claude-sonnet-4",
-            "x-ai/grok-3",
-            "openai/gpt-4o",
-        ],
-    },
-    "openai": {
-        "id": "openai",
-        "label": "OpenAI",
-        "protocol": "openai",
-        "url": "https://api.openai.com/v1/chat/completions",
-        "env_var": "OPENAI_API_KEY",
-        "auth_type": "api_key",
-        "key_url": "https://platform.openai.com/api-keys",
-        "default_model": "gpt-4o-mini",
-        "models": ["gpt-4o-mini", "gpt-4o", "o3-mini"],
-    },
-    "ollama": {
-        "id": "ollama",
-        "label": "Ollama (Local)",
-        "protocol": "openai",
-        "url": "http://127.0.0.1:11434/v1/chat/completions",
-        "env_var": None,
-        "auth_type": "none",
-        "key_url": "https://ollama.com/",
-        "default_model": "llama3.1",
-        "models": ["llama3.1", "qwen2.5", "mistral"],
-    },
 }
 
-OPENROUTER_AUTH_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
 GITHUB_OAUTH_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -133,10 +72,6 @@ _COMPACT_METRIC_KEYS = (
 
 
 def _oauth_metadata(provider_id: str) -> tuple[Optional[str], bool]:
-    if provider_id == "openrouter":
-        return "openrouter_pkce", True
-    if provider_id == "claude":
-        return "openrouter_claude", True
     if provider_id == "copilot":
         configured = bool(
             os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip()
@@ -191,10 +126,8 @@ def resolve_api_key(provider_id: str, header_key: Optional[str]) -> str:
         env_val = os.getenv(env_var, "").strip()
         if env_val:
             return env_val
-    if cfg["auth_type"] == "none":
-        return ""
     raise PermissionError(
-        f"Missing API key for {cfg['label']}. Connect in the chat drawer or set {env_var}."
+        f"Missing API key or OAuth token for {cfg['label']}. Sign in via OAuth or set {env_var}."
     )
 
 
@@ -469,27 +402,6 @@ def parse_openai_sse_line(line: str) -> Optional[str]:
     return content if isinstance(content, str) and content else None
 
 
-def parse_anthropic_sse_line(line: str) -> Optional[str]:
-    """Extract text delta from an Anthropic Messages SSE line."""
-    raw = (line or "").strip()
-    if not raw.startswith("data:"):
-        return None
-    payload_str = raw[5:].strip()
-    if not payload_str or payload_str == "[DONE]":
-        return None
-    try:
-        payload = json.loads(payload_str)
-    except json.JSONDecodeError:
-        return None
-    if payload.get("type") != "content_block_delta":
-        return None
-    delta = payload.get("delta") or {}
-    if delta.get("type") == "text_delta":
-        text = delta.get("text")
-        return text if isinstance(text, str) and text else None
-    return None
-
-
 def _build_request_spec(
     provider_id: str,
     model: Optional[str],
@@ -502,34 +414,20 @@ def _build_request_spec(
     cfg = get_provider_config(provider_id)
     resolved_model = (model or "").strip() or cfg["default_model"]
     url = cfg["url"]
-    headers: Dict[str, str] = {"Content-Type": "application/json"}
-
-    if cfg["protocol"] == "anthropic":
-        headers["x-api-key"] = api_key
-        headers["anthropic-version"] = "2023-06-01"
-        payload: Dict[str, Any] = {
-            "model": resolved_model,
-            "system": system_prompt,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "stream": stream,
-        }
+    headers: Dict[str, str] = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    oai_messages = [{"role": "system", "content": system_prompt}, *messages]
+    payload: Dict[str, Any] = {
+        "model": resolved_model,
+        "messages": oai_messages,
+        "stream": stream,
+    }
+    if _is_reasoning_model(resolved_model):
+        payload["max_completion_tokens"] = max_tokens
     else:
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        if provider_id == "openrouter":
-            headers["HTTP-Referer"] = "http://localhost:3000"
-            headers["X-Title"] = "Intrinsic"
-        oai_messages = [{"role": "system", "content": system_prompt}, *messages]
-        payload = {
-            "model": resolved_model,
-            "messages": oai_messages,
-            "stream": stream,
-        }
-        if _is_reasoning_model(resolved_model):
-            payload["max_completion_tokens"] = max_tokens
-        else:
-            payload["max_tokens"] = max_tokens
+        payload["max_tokens"] = max_tokens
 
     return cfg["protocol"], url, headers, payload
 
@@ -563,33 +461,6 @@ async def verify_provider_connection(
         raise ValueError(f"{cfg['label']} returned HTTP {resp.status_code}: {err_detail}")
 
     return {"ok": True, "provider": cfg["id"], "model": resolved_model}
-
-
-async def exchange_openrouter_code(code: str, code_verifier: str) -> str:
-    """Exchange an OpenRouter OAuth PKCE authorization code for an API key."""
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                OPENROUTER_AUTH_EXCHANGE_URL,
-                json={
-                    "code": code,
-                    "code_verifier": code_verifier,
-                    "code_challenge_method": "S256",
-                },
-            )
-    except httpx.HTTPError as e:
-        raise ValueError(f"OpenRouter exchange failed: {sanitize_error(str(e))}") from e
-
-    if resp.status_code >= 400:
-        raise ValueError(
-            f"OpenRouter exchange returned HTTP {resp.status_code}: {sanitize_error(resp.text)}"
-        )
-
-    data = resp.json()
-    key = data.get("key") if isinstance(data, dict) else None
-    if not key or not isinstance(key, str):
-        raise ValueError("OpenRouter exchange response did not include a key.")
-    return key
 
 
 def _allowed_oauth_origins() -> List[str]:
@@ -793,7 +664,7 @@ async def stream_chat_completion(
 ) -> AsyncIterator[str]:
     """Stream normalized SSE JSON frames from the selected LLM provider."""
     system_prompt = await asyncio.to_thread(build_system_prompt, context)
-    protocol, url, headers, payload = _build_request_spec(
+    _, url, headers, payload = _build_request_spec(
         provider_id=provider_id,
         model=model,
         messages=messages,
@@ -802,7 +673,6 @@ async def stream_chat_completion(
         stream=True,
         max_tokens=2048,
     )
-    parser = parse_anthropic_sse_line if protocol == "anthropic" else parse_openai_sse_line
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
@@ -816,7 +686,7 @@ async def stream_chat_completion(
                     return
 
                 async for line in resp.aiter_lines():
-                    chunk = parser(line)
+                    chunk = parse_openai_sse_line(line)
                     if chunk:
                         yield f"data: {json.dumps({'delta': chunk})}\n\n"
     except httpx.TimeoutException:

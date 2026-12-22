@@ -17,7 +17,6 @@ from app.services.chat_service import (
     build_system_prompt,
     enrich_pinned_tickers_from_db,
     list_providers,
-    parse_anthropic_sse_line,
     parse_openai_sse_line,
     resolve_api_key,
     sanitize_error,
@@ -27,29 +26,27 @@ client = TestClient(app)
 
 
 class TestProviderConfigAndSecurity:
-    def test_list_providers_includes_all_supported(self, monkeypatch):
+    def test_list_providers_includes_only_oauth_capable(self, monkeypatch):
         monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
-        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
         items = list_providers()
         by_id = {p["id"]: p for p in items}
-        for expected in ("gemini", "claude", "grok", "copilot", "openrouter", "openai", "ollama"):
-            assert expected in by_id
-            assert "url" not in by_id[expected]
+        assert set(by_id.keys()) == {"gemini", "copilot"}
+        for cfg in by_id.values():
+            assert "url" not in cfg
+            assert cfg["oauth_mode"] in ("google_oauth", "github_oauth")
         assert by_id["gemini"]["env_configured"] is True
-        assert by_id["claude"]["env_configured"] is False
-        assert by_id["ollama"]["auth_type"] == "none"
+        assert by_id["copilot"]["env_configured"] is False
 
-    def test_resolve_api_key_rejects_unknown_provider(self):
+    @pytest.mark.parametrize("bad_provider", ["openrouter", "claude", "grok", "openai", "ollama", "http://evil.example/api"])
+    def test_resolve_api_key_rejects_removed_or_unknown_providers(self, bad_provider):
         with pytest.raises(ValueError, match="Unsupported LLM provider"):
-            resolve_api_key("http://evil.example/api", "secret")
+            resolve_api_key(bad_provider, "secret")
 
     def test_resolve_api_key_missing_raises_permission_error(self, monkeypatch):
-        monkeypatch.delenv("XAI_API_KEY", raising=False)
-        with pytest.raises(PermissionError, match="Missing API key"):
-            resolve_api_key("grok", None)
-
-    def test_resolve_api_key_ollama_allows_empty(self):
-        assert resolve_api_key("ollama", None) == ""
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        with pytest.raises(PermissionError, match="Missing API key or OAuth token"):
+            resolve_api_key("copilot", None)
 
     def test_sanitize_error_redacts_key_and_truncates(self):
         secret = "sk-super-secret-12345"
@@ -67,17 +64,6 @@ class TestSseParsers:
         assert parse_openai_sse_line("data: [DONE]") is None
         assert parse_openai_sse_line("event: ping") is None
         assert parse_openai_sse_line("data: {malformed") is None
-
-    def test_parse_anthropic_sse_line(self):
-        assert (
-            parse_anthropic_sse_line(
-                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"World"}}'
-            )
-            == "World"
-        )
-        assert parse_anthropic_sse_line('data: {"type":"message_start"}') is None
-        assert parse_anthropic_sse_line('data: {"type":"content_block_delta","delta":{"type":"input_json_delta"}}') is None
-        assert parse_anthropic_sse_line("data: {bad") is None
 
 
 class TestContextAndDbEnrichment:
@@ -218,15 +204,16 @@ class TestChatEndpoints:
         resp = client.get("/api/chat/providers")
         assert resp.status_code == 200
         ids = {p["id"] for p in resp.json()["providers"]}
-        assert {"gemini", "claude", "grok", "copilot", "openrouter", "openai", "ollama"}.issubset(ids)
+        assert ids == {"gemini", "copilot"}
 
-    def test_chat_rejects_unknown_provider_and_missing_key(self, monkeypatch):
+    def test_chat_rejects_removed_or_unknown_provider_and_missing_key(self, monkeypatch):
         monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-        r1 = client.post(
-            "/api/chat",
-            json={"provider": "unknown", "messages": [{"role": "user", "content": "hi"}]},
-        )
-        assert r1.status_code == 400
+        for bad in ("unknown", "openrouter", "claude"):
+            r1 = client.post(
+                "/api/chat",
+                json={"provider": bad, "messages": [{"role": "user", "content": "hi"}]},
+            )
+            assert r1.status_code == 400
 
         r2 = client.post(
             "/api/chat",
@@ -268,35 +255,6 @@ class TestChatEndpoints:
             {"done": True},
         ]
 
-    def test_chat_streams_anthropic_sse(self):
-        fake_stream = _FakeStreamResponse(
-            200,
-            [
-                'data: {"type":"message_start"}',
-                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude says hi"}}',
-                'data: {"type":"message_stop"}',
-            ],
-        )
-        with patch(
-            "app.services.chat_service.httpx.AsyncClient",
-            _make_fake_async_client(stream_resp=fake_stream),
-        ):
-            resp = client.post(
-                "/api/chat",
-                headers={"X-LLM-Key": "fake-claude-key"},
-                json={
-                    "provider": "claude",
-                    "messages": [{"role": "user", "content": "Hello"}],
-                },
-            )
-        assert resp.status_code == 200
-        frames = [
-            json.loads(line[5:].strip())
-            for line in resp.text.splitlines()
-            if line.startswith("data:")
-        ]
-        assert frames == [{"delta": "Claude says hi"}, {"done": True}]
-
     def test_chat_upstream_401_emits_redacted_error_frame(self):
         secret = "sk-my-secret-token"
         fake_stream = _FakeStreamResponse(
@@ -310,7 +268,7 @@ class TestChatEndpoints:
                 "/api/chat",
                 headers={"X-LLM-Key": secret},
                 json={
-                    "provider": "grok",
+                    "provider": "copilot",
                     "messages": [{"role": "user", "content": "Hello"}],
                 },
             )
@@ -352,25 +310,11 @@ class TestChatEndpoints:
             err_resp = client.post(
                 "/api/chat/verify",
                 headers={"X-LLM-Key": secret},
-                json={"provider": "openai"},
+                json={"provider": "copilot"},
             )
         assert err_resp.status_code == 502
         assert secret not in err_resp.json()["detail"]
         assert "[REDACTED]" in err_resp.json()["detail"]
-
-    def test_openrouter_exchange_success(self):
-        with patch(
-            "app.services.chat_service.httpx.AsyncClient",
-            _make_fake_async_client(
-                post_resp=_FakePostResponse(200, {"key": "sk-or-oauth-key"})
-            ),
-        ):
-            resp = client.post(
-                "/api/chat/openrouter/exchange",
-                json={"code": "auth-code-123", "code_verifier": "v" * 48},
-            )
-        assert resp.status_code == 200
-        assert resp.json() == {"key": "sk-or-oauth-key"}
 
     def test_verify_uses_safe_token_budgets_for_standard_and_reasoning_models(self):
         captured = []

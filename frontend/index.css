@@ -2236,6 +2236,45 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     margin-bottom: 0.6rem;
 }
 
+.ai-chat-ready-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid var(--success);
+    background: rgba(69, 165, 174, 0.12);
+    color: var(--success);
+    font-size: 0.7rem;
+}
+
+.ai-chat-oauth-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.ai-chat-oauth-btn:disabled:hover {
+    background: var(--border);
+    color: var(--bg-main);
+    border-color: var(--border);
+}
+
+.ai-chat-oauth-setup {
+    margin-top: 0.35rem;
+    padding: 0.42rem 0.52rem;
+    border: 1px dashed var(--border);
+    background: var(--bg-surface);
+    font-size: 0.64rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    word-break: break-word;
+}
+
+.ai-chat-oauth-setup code {
+    color: var(--accent);
+}
+
 .ai-chat-oauth-note {
     margin-top: 0.3rem;
     font-size: 0.66rem;
