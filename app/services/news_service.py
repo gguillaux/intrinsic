@@ -1,6 +1,6 @@
 import datetime
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
 
@@ -19,7 +19,9 @@ from .reaction_service import (
 
 logger = logging.getLogger(__name__)
 
-_alias_count = -1
+_aliases_bootstrapped = False
+_ALIAS_BOOTSTRAP_LIMIT = 5000
+_BATCH_INSERT_SIZE = 500
 MAX_FETCH_CHUNK_DAYS = 7
 MAX_NEWS_LIMIT = 500
 DEFAULT_NEWS_LIMIT = 200
@@ -43,14 +45,21 @@ def _enrich_title(title: str) -> Dict[str, Any]:
 
 
 def _refresh_aliases() -> bool:
-    """Re-learns name->ticker aliases from stored headlines when new rows exist."""
-    global _alias_count
+    """Bootstraps name->ticker aliases once from the most recent 5,000 BR headlines."""
+    global _aliases_bootstrapped
+    if _aliases_bootstrapped:
+        return False
     try:
-        count = News.select().count()
-        if count != _alias_count:
-            learn_aliases(r.title for r in News.select(News.title).iterator())
-            _alias_count = count
-            return True
+        recent_titles = (
+            News.select(News.title)
+            .where(News.market == "BR")
+            .order_by(News.published_at.desc())
+            .limit(_ALIAS_BOOTSTRAP_LIMIT)
+            .iterator()
+        )
+        learn_aliases(r.title for r in recent_titles)
+        _aliases_bootstrapped = True
+        return True
     except Exception as e:
         logger.warning("Alias refresh failed: %s", e)
     return False
@@ -226,6 +235,7 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
     ]
     learn_aliases(new_titles)
 
+    candidates: List[Dict[str, Any]] = []
     for item in data:
         msg = item.get("NwsMsg", {})
         if "id" in msg and "headline" in msg:
@@ -237,31 +247,53 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
                 "https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/Detail"
                 f"?idNoticia={id_noticia}&agencia=18&dataNoticia={date_param}"
             )
-            if not News.select().where(News.link == full_link).exists():
-                try:
-                    pub_dt = (
-                        datetime.datetime.strptime(dt, "%Y-%m-%d %H:%M:%S")
-                        if dt
-                        else datetime.datetime.now()
-                    )
-                except ValueError:
-                    pub_dt = datetime.datetime.now()
-
-                meta = _enrich_title(title)
-                News.create(
-                    title=title,
-                    link=full_link,
-                    published_at=pub_dt,
-                    source="B3",
-                    asset=meta["asset"],
-                    segment=meta["segment"],
-                    company=meta["company"],
-                    news_type=meta["news_type"],
-                    category=meta["category"],
-                    instrument=meta["instrument"],
-                    is_correction=meta["is_correction"],
+            try:
+                pub_dt = (
+                    datetime.datetime.strptime(dt, "%Y-%m-%d %H:%M:%S")
+                    if dt
+                    else datetime.datetime.now()
                 )
-                new_count += 1
+            except ValueError:
+                pub_dt = datetime.datetime.now()
+
+            meta = _enrich_title(title)
+            candidates.append({
+                "title": title,
+                "link": full_link,
+                "published_at": pub_dt,
+                "source": "B3",
+                "market": "BR",
+                "asset": meta["asset"],
+                "segment": meta["segment"],
+                "company": meta["company"],
+                "news_type": meta["news_type"],
+                "category": meta["category"],
+                "instrument": meta["instrument"],
+                "is_correction": meta["is_correction"],
+                "tz": "America/Sao_Paulo",
+            })
+
+    if candidates:
+        links = [c["link"] for c in candidates]
+        existing_links = set()
+        for i in range(0, len(links), _BATCH_INSERT_SIZE):
+            batch_links = links[i : i + _BATCH_INSERT_SIZE]
+            for r in News.select(News.link).where(News.link.in_(batch_links)):
+                existing_links.add(r.link)
+
+        seen_new = set()
+        new_records: List[Dict[str, Any]] = []
+        for c in candidates:
+            lk = c["link"]
+            if lk not in existing_links and lk not in seen_new:
+                seen_new.add(lk)
+                new_records.append(c)
+
+        if new_records:
+            with db.atomic():
+                for i in range(0, len(new_records), _BATCH_INSERT_SIZE):
+                    News.insert_many(new_records[i : i + _BATCH_INSERT_SIZE]).on_conflict_ignore().execute()
+            new_count = len(new_records)
     logger.info("Stored %d new news items for %s..%s", new_count, start_str, end_str)
     return new_count
 

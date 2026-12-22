@@ -83,6 +83,30 @@ def _read_from_cache(ticker: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _read_many_from_cache(tickers: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Reads parsed metrics for multiple tickers in a single SQLite IN query."""
+    if not tickers:
+        return {}
+    hours = _get_cache_hours()
+    threshold = datetime.datetime.now() - datetime.timedelta(hours=hours)
+    results: Dict[str, Dict[str, Any]] = {}
+    try:
+        records = ParsedMetricsCache.select().where(
+            (ParsedMetricsCache.ticker.in_(tickers))
+            & (ParsedMetricsCache.last_updated >= threshold)
+        )
+        for rec in records:
+            try:
+                cached_data = json.loads(rec.data)
+                if _is_valid_data(cached_data) or cached_data.get("_error"):
+                    results[rec.ticker] = cached_data
+            except Exception:
+                logger.debug("Failed to deserialize cache for %s, will re-fetch", rec.ticker)
+    except Exception as e:
+        logger.debug("Batch cache read failed: %s", e)
+    return results
+
+
 def _write_to_cache(ticker: str, data: Dict[str, Any]) -> None:
     """Saves parsed metrics to the database cache (atomic upsert), supporting negative caching."""
     if not _is_valid_data(data):
@@ -152,15 +176,8 @@ def fetch_many_stocks(
         return []
 
     fn = fetch_fn or fetch_stock_metrics
-    results_map: Dict[str, Dict[str, Any]] = {}
-    uncached: List[str] = []
-
-    for t in tickers:
-        cached = _read_from_cache(t)
-        if cached:
-            results_map[t] = cached
-        else:
-            uncached.append(t)
+    results_map: Dict[str, Dict[str, Any]] = _read_many_from_cache(tickers)
+    uncached: List[str] = [t for t in tickers if t not in results_map]
 
     if uncached:
         workers = min(max_workers, len(uncached))
@@ -196,15 +213,8 @@ def fetch_many_reits(
         return []
 
     fn = fetch_fn or fetch_reit_metrics
-    results_map: Dict[str, Dict[str, Any]] = {}
-    uncached: List[str] = []
-
-    for t in tickers:
-        cached = _read_from_cache(t)
-        if cached:
-            results_map[t] = cached
-        else:
-            uncached.append(t)
+    results_map: Dict[str, Dict[str, Any]] = _read_many_from_cache(tickers)
+    uncached: List[str] = [t for t in tickers if t not in results_map]
 
     if uncached:
         workers = min(max_workers, len(uncached))

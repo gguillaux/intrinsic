@@ -8,7 +8,7 @@ in SQLite (`InsiderTrade`) keyed by SEC accession number.
 import datetime
 import logging
 import xml.etree.ElementTree as ET
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from ..database import db
 from ..models import InsiderTrade

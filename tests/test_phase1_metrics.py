@@ -4,11 +4,9 @@ Unit tests for Phase 1 metrics:
   - Daily total-return annualized volatility & Sharpe ratio
   - BCB SGS live macro provider & /api/macro endpoint
 """
-import math
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
-import pytest
 from fastapi.testclient import TestClient
 
 from app.domain.calculations import (

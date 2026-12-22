@@ -26,7 +26,7 @@ from ..services.news_service import (
 )
 from ..services.proventos_service import get_proventos_calendar, get_us_dividends_calendar
 from ..services.sec_news_service import fetch_and_store_sec_news
-from ..services.valuation_service import evaluate_ticker
+from ..services.valuation_service import evaluate_ticker, reset_valuation_cache
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
@@ -201,7 +201,7 @@ def get_us_reits(tickers: Optional[str] = None, index: Optional[str] = None, top
     return calculate_ranking(results, 'us_reit')
 
 @router.get("/news")
-async def get_news(
+def get_news(
     market: str = "BR",
     date: Optional[str] = None,
     from_date: Optional[str] = Query(default=None, alias="from"),
@@ -352,13 +352,14 @@ class CacheConfigRequest(BaseModel):
     hours: int = Field(..., ge=1, le=720)
 
 @router.post("/cache/config", dependencies=[Depends(require_admin_key)])
-async def update_cache_config(req: CacheConfigRequest):
+def update_cache_config(req: CacheConfigRequest):
     update_cache_expiration(req.hours)
     return {"status": "success", "cache_hours": req.hours}
 
 @router.post("/cache/clear", dependencies=[Depends(require_admin_key)])
-async def clear_cache():
+def clear_cache():
     ParsedMetricsCache.delete().execute()
+    reset_valuation_cache()
     return {"status": "success", "message": "Cache cleared"}
 
 

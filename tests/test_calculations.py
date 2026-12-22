@@ -10,11 +10,9 @@ from app.domain.calculations import (
     apply_magic_formula,
     compute_eps_cagr,
     compute_peg,
-    is_financial_institution,
     STOCK_RANKING_INDICATORS,
     FII_RANKING_INDICATORS,
     US_REIT_RANKING_INDICATORS,
-    FII_MIN_DAILY_LIQUIDITY,
 )
 
 

@@ -6,13 +6,15 @@ defaults) via `data.sec.gov/submissions/CIK{cik}.json`, persists them into the
 shared `News` table with `market='US'` and `tz='America/New_York'`, and enriches
 each row with cached US metrics and raw % US price reactions (16:00 ET cutoff).
 """
+import concurrent.futures
 import datetime
 import json
 import logging
 from typing import Any, Dict, List, Optional, Set
 
 from ..config import DEFAULT_US_REITS, DEFAULT_US_STOCKS
-from ..models import News, ParsedMetricsCache
+from ..database import db
+from ..models import News, ParsedMetricsCache, SecCompany
 from ..providers.sec_provider import (
     fetch_company_submissions,
     lookup_sec_company,
@@ -79,45 +81,70 @@ def _attach_us_metrics(rows: List[Dict[str, Any]]) -> None:
         row["metrics"] = summarize_metrics(t, payload) if payload else None
 
 
+_BATCH_INSERT_SIZE = 500
+
+
 def _persist_sec_filings(filings: List[Dict[str, Any]], cutoff_date: datetime.date) -> int:
-    """Stores recent SEC filings into `News(market='US')`, skipping duplicates by link."""
-    stored = 0
+    """Batch-stores recent SEC filings into `News(market='US')`, skipping duplicates by link."""
+    candidates: List[Dict[str, Any]] = []
     for f in filings:
         pub_dt: datetime.datetime = f["published_at"]
         if pub_dt.date() < cutoff_date:
-            continue
-        link = f["link"]
-        if News.select().where(News.link == link).exists():
             continue
         category, news_type = classify_sec_filing(
             f["form_type"], items=f.get("items"), description=f.get("description")
         )
         title = f"{f['company']} ({f['ticker']}) - {news_type}"
         is_amendment = f["form_type"].endswith("/A")
-        try:
-            News.create(
-                title=title,
-                link=link,
-                published_at=pub_dt,
-                source="SEC",
-                market="US",
-                asset=f["ticker"],
-                segment=None,
-                company=f["company"],
-                news_type=news_type,
-                category=category,
-                instrument="stock",
-                is_correction=is_amendment,
-                form_type=f["form_type"],
-                items=f.get("items"),
-                cik=f["cik"],
-                accession=f["accession"],
-                tz="America/New_York",
-            )
-            stored += 1
-        except Exception as e:
-            logger.debug("SEC filing insert skipped (%s): %s", f.get("accession"), e)
-    return stored
+        candidates.append({
+            "title": title,
+            "link": f["link"],
+            "published_at": pub_dt,
+            "source": "SEC",
+            "market": "US",
+            "asset": f["ticker"],
+            "segment": None,
+            "company": f["company"],
+            "news_type": news_type,
+            "category": category,
+            "instrument": "stock",
+            "is_correction": is_amendment,
+            "form_type": f["form_type"],
+            "items": f.get("items"),
+            "cik": f["cik"],
+            "accession": f["accession"],
+            "tz": "America/New_York",
+        })
+
+    if not candidates:
+        return 0
+
+    links = [c["link"] for c in candidates]
+    existing_links = set()
+    for i in range(0, len(links), _BATCH_INSERT_SIZE):
+        batch_links = links[i : i + _BATCH_INSERT_SIZE]
+        for r in News.select(News.link).where(News.link.in_(batch_links)):
+            existing_links.add(r.link)
+
+    seen_new = set()
+    new_records: List[Dict[str, Any]] = []
+    for c in candidates:
+        lk = c["link"]
+        if lk not in existing_links and lk not in seen_new:
+            seen_new.add(lk)
+            new_records.append(c)
+
+    if not new_records:
+        return 0
+
+    try:
+        with db.atomic():
+            for i in range(0, len(new_records), _BATCH_INSERT_SIZE):
+                News.insert_many(new_records[i : i + _BATCH_INSERT_SIZE]).on_conflict_ignore().execute()
+        return len(new_records)
+    except Exception as e:
+        logger.debug("SEC batch filing insert failed: %s", e)
+        return 0
 
 
 def fetch_and_store_sec_news(
@@ -165,12 +192,40 @@ def fetch_and_store_sec_news(
 
     sync_sec_companies()
     persist_cutoff = min(start_date, today - datetime.timedelta(days=90))
+
+    # Resolve all target tickers in a single DB query (with dashed-ticker fallback)
+    found_by_ticker: Dict[str, Dict[str, str]] = {}
+    if targets:
+        try:
+            for row in SecCompany.select().where(SecCompany.ticker.in_(targets)):
+                found_by_ticker[row.ticker] = {"cik": row.cik, "ticker": row.ticker, "name": row.name}
+        except Exception as e:
+            logger.debug("Batch SecCompany lookup failed: %s", e)
+
+    resolved: List[Dict[str, str]] = []
     for t in targets:
-        comp = lookup_sec_company(t)
-        if not comp:
-            continue
-        filings = fetch_company_submissions(comp["cik"], comp["ticker"])
-        _persist_sec_filings(filings, cutoff_date=persist_cutoff)
+        comp = found_by_ticker.get(t)
+        if not comp and "-" in t:
+            comp = lookup_sec_company(t)
+        if comp:
+            resolved.append(comp)
+
+    all_filings: List[Dict[str, Any]] = []
+    if resolved:
+        workers = min(4, len(resolved))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            futures = [
+                executor.submit(fetch_company_submissions, comp["cik"], comp["ticker"])
+                for comp in resolved
+            ]
+            for fut in concurrent.futures.as_completed(futures):
+                try:
+                    all_filings.extend(fut.result() or [])
+                except Exception as e:
+                    logger.debug("SEC submission worker failed: %s", e)
+
+    if all_filings:
+        _persist_sec_filings(all_filings, cutoff_date=persist_cutoff)
 
     from_dt = datetime.datetime.combine(start_date, datetime.time.min)
     to_dt = datetime.datetime.combine(end_date, datetime.time.max)

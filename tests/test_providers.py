@@ -3,7 +3,7 @@ Tests for Strategy pattern provider infrastructure.
 """
 import pytest
 from app.providers.base import MetricsProvider
-from app.providers.yfinance_provider import YFinanceProvider, resolve_price
+from app.providers.yfinance_provider import resolve_price
 from app.services.data_service import get_providers, register_provider, _init_empty_metrics
 
 

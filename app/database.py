@@ -5,6 +5,8 @@ DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data.db")
 
 db = SqliteDatabase(DB_PATH, pragmas={
     'journal_mode': 'wal',         # Write-Ahead Logging for concurrent reads
+    'synchronous': 1,              # NORMAL: safe and ~2x faster with WAL
+    'busy_timeout': 5000,          # Wait up to 5s on concurrent writer locks
     'cache_size': -1024 * 8,       # 8MB cache
     'foreign_keys': 1,
 })

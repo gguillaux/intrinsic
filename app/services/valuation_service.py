@@ -10,7 +10,9 @@ auto-selects the appropriate model:
 Supports optional user overrides (`model`, `wacc`, `growth`, `terminal_g`).
 """
 import logging
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from typing import Any, Dict, Optional, Tuple
 
 import yfinance as yf
 
@@ -31,6 +33,16 @@ logger = logging.getLogger(__name__)
 _US_RF_DEFAULT = 0.045   # US 10Y Treasury baseline (4.5%)
 _US_ERP_DEFAULT = 0.055  # Equity Risk Premium (5.5%)
 _BR_ERP_DEFAULT = 0.055  # Equity Risk Premium over BRL risk-free
+
+_VALUATION_TTL_SECONDS = 1800.0  # 30 minutes
+_VALUATION_CACHE: Dict[Tuple[Any, ...], Tuple[Dict[str, Any], float]] = {}
+_VALUATION_LOCK = threading.Lock()
+
+
+def reset_valuation_cache() -> None:
+    """Clears the in-memory valuation TTL cache."""
+    with _VALUATION_LOCK:
+        _VALUATION_CACHE.clear()
 
 
 def _is_fii_or_reit(ticker: str, info: Dict[str, Any]) -> bool:
@@ -114,6 +126,14 @@ def evaluate_ticker(
     Overrides are accepted in percentage points (e.g. `wacc_override=12.5` for 12.5%).
     """
     symbol = ticker.strip().upper()
+    chosen_param = (model or "auto").strip().lower()
+    cache_key = (symbol, chosen_param, wacc_override, growth_override, terminal_g_override)
+    now = time.monotonic()
+    with _VALUATION_LOCK:
+        cached = _VALUATION_CACHE.get(cache_key)
+        if cached and (now - cached[1]) < _VALUATION_TTL_SECONDS:
+            return dict(cached[0])
+
     is_br = symbol.endswith(".SA")
     currency = "BRL" if is_br else "USD"
 
@@ -253,4 +273,6 @@ def evaluate_ticker(
     res["sector"] = info.get("sector")
     res["industry"] = info.get("industry")
     res["macro"] = macro_meta
-    return res
+    with _VALUATION_LOCK:
+        _VALUATION_CACHE[cache_key] = (res, time.monotonic())
+    return dict(res)

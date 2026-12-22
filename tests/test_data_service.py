@@ -1,4 +1,3 @@
-import pytest
 from app.services.data_service import _compute_ttm_fcf, _init_empty_metrics, _populate_yfinance_fundamentals
 import pandas as pd
 from unittest.mock import MagicMock
@@ -133,7 +132,7 @@ def test_fetch_many_stocks_preserves_order_and_filters_errors():
             return {"ticker": "BAD.SA", "_error": True}
         return {"ticker": ticker, "price": 100.0, "name": f"Company {ticker}"}
 
-    with patch('app.services.data_service._read_from_cache', return_value=None):
+    with patch('app.services.data_service._read_many_from_cache', return_value={}):
         tickers = ["T3.SA", "T1.SA", "BAD.SA", "T2.SA"]
         results = fetch_many_stocks(tickers, fetch_fn=mock_fetch, max_workers=4)
 
