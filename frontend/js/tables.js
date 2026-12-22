@@ -30,6 +30,7 @@ export function getExternalLinksHTML(ticker) {
     const tvExchange = isBR ? `BMFBOVESPA-${cleanTicker}` : cleanTicker;
     links += `<a href="https://www.tradingview.com/symbols/${tvExchange}/forecast/" target="_blank" rel="noopener" class="ext-link ext-link-tv" title="TradingView Forecast">${tvIcon}</a>`;
     links += `<button type="button" class="ext-link ext-link-val" data-val-ticker="${escapeHTML(ticker)}" title="Intrinsic Valuation (DCF / Justified P/B / DDM)">📐</button>`;
+    links += `<button type="button" class="ext-link ext-link-chat" data-chat-ticker="${escapeHTML(ticker)}" title="Ask AI Analyst about ${escapeHTML(ticker)}">💬</button>`;
     return `<td class="links-cell">${links}</td>`;
 }
 
@@ -777,6 +778,12 @@ export function renderTableBody(data, type) {
             callbacks.openValuationModal(btn.dataset.valTicker, 'auto');
         });
     });
+    dom.tableBody.querySelectorAll('.ext-link-chat').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.openChatWithTicker(btn.dataset.chatTicker);
+        });
+    });
     if (type === 'news') {
         const showAllBtn = document.getElementById('news-show-all-btn');
         if (showAllBtn) {
@@ -794,5 +801,6 @@ export function renderTableBody(data, type) {
             });
         });
     }
+    callbacks.notifyChatContextChanged();
 }
 

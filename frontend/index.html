@@ -67,8 +67,9 @@
                     <p class="subtitle" id="page-subtitle">Focus on high FCF, EPS, low Debt, P/E, and PEG < 1</p>
                 </div>
                 
-                <div class="filters-container" id="filters-container">
-                    <div id="news-market-toggle" class="news-market-toggle" style="display: none;">
+                <div class="header-right-actions">
+                    <div class="filters-container" id="filters-container">
+                        <div id="news-market-toggle" class="news-market-toggle" style="display: none;">
                         <button type="button" class="news-filter-pill active" data-news-market="BR">🇧🇷 B3</button>
                         <button type="button" class="news-filter-pill" data-news-market="US">🇺🇸 SEC</button>
                     </div>
@@ -112,7 +113,9 @@
                     <div class="search-box">
                         <input type="text" id="search-input" placeholder="Search ticker or name...">
                     </div>
-                    <button class="btn btn-primary" id="refresh-btn">REFRESH</button>
+                        <button class="btn btn-primary" id="refresh-btn">REFRESH</button>
+                    </div>
+                    <button type="button" class="btn btn-chat-toggle" id="ai-chat-toggle-btn" title="Open embedded AI Analyst chat">💬 AI CHAT</button>
                 </div>
             </header>
 
@@ -257,6 +260,72 @@
                 </div>
             </section>
         </main>
+
+        <!-- Embedded Right-Side AI Analyst Chat Drawer -->
+        <aside id="ai-chat-drawer" class="ai-chat-drawer" aria-label="AI Analyst Chat">
+            <div class="ai-chat-header">
+                <div class="ai-chat-title-wrap">
+                    <span class="ai-chat-title">🤖 AI ANALYST</span>
+                    <span id="ai-chat-status" class="ai-chat-status disconnected">Disconnected</span>
+                </div>
+                <div class="ai-chat-header-actions">
+                    <button type="button" id="ai-chat-connect-btn" class="news-filter-pill" title="Configure LLM provider">⚙ Connect</button>
+                    <button type="button" id="ai-chat-clear-btn" class="news-filter-pill" title="Clear conversation">🗑</button>
+                    <button type="button" id="ai-chat-close-btn" class="news-filter-pill" aria-label="Close AI chat">✕</button>
+                </div>
+            </div>
+
+            <div id="ai-chat-connect-panel" class="ai-chat-connect-panel" style="display: none;">
+                <div id="ai-chat-provider-tabs" class="ai-chat-provider-tabs"></div>
+
+                <div id="ai-chat-oauth-wrap" style="display: none; margin-bottom: 0.55rem;">
+                    <button type="button" id="ai-chat-openrouter-oauth-btn" class="btn btn-primary ai-chat-oauth-btn">🔐 Sign in with OpenRouter (OAuth)</button>
+                </div>
+
+                <div id="ai-chat-key-wrap" class="ai-chat-field">
+                    <div class="ai-chat-field-row">
+                        <label for="ai-chat-key-input">API Key</label>
+                        <a id="ai-chat-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-chat-key-link">Get key ↗</a>
+                    </div>
+                    <input type="password" id="ai-chat-key-input" autocomplete="off" placeholder="Paste your API key...">
+                    <div id="ai-chat-env-hint" class="ai-chat-env-hint" style="display: none;">✓ Server env key detected (optional to override)</div>
+                </div>
+
+                <div class="ai-chat-field">
+                    <label for="ai-chat-model-input">Model</label>
+                    <input type="text" id="ai-chat-model-input" list="ai-chat-model-list" placeholder="Select or type model ID">
+                    <datalist id="ai-chat-model-list"></datalist>
+                </div>
+
+                <div class="ai-chat-connect-actions">
+                    <button type="button" id="ai-chat-save-btn" class="btn btn-primary">Test &amp; Connect</button>
+                    <button type="button" id="ai-chat-disconnect-btn" class="btn">Disconnect</button>
+                </div>
+                <div id="ai-chat-connect-feedback" class="ai-chat-connect-feedback"></div>
+                <div class="ai-chat-privacy-note">Keys stay in your browser localStorage (or server .env) and are never stored in the database.</div>
+            </div>
+
+            <div id="ai-chat-context-bar" class="ai-chat-context-bar">
+                <div class="ai-chat-context-top">
+                    <label class="ai-chat-include-label" title="Include up to 25 visible rows from the current tab">
+                        <input type="checkbox" id="ai-chat-include-tab" checked>
+                        <span id="ai-chat-tab-badge">Tab: BR Stocks</span>
+                    </label>
+                    <span id="ai-chat-token-est" class="ai-chat-token-est">~0.0k tok</span>
+                </div>
+                <div id="ai-chat-pinned-list" class="ai-chat-pinned-list"></div>
+            </div>
+
+            <div id="ai-chat-messages" class="ai-chat-messages"></div>
+
+            <div class="ai-chat-composer">
+                <textarea id="ai-chat-input" rows="2" placeholder="Ask about this tab, rankings, yield traps, or pinned securities... (Enter to send, Shift+Enter for newline)"></textarea>
+                <div class="ai-chat-composer-actions">
+                    <button type="button" id="ai-chat-stop-btn" class="btn ai-chat-stop-btn" style="display: none;">■ Stop</button>
+                    <button type="button" id="ai-chat-send-btn" class="btn btn-primary">Send ↵</button>
+                </div>
+            </div>
+        </aside>
     </div>
 
     <!-- Settings Modal -->
@@ -363,6 +432,7 @@
                         <option value="justified_pb">Justified P/B (Banks)</option>
                         <option value="ddm">Gordon DDM (FIIs/REITs)</option>
                     </select>
+                    <button type="button" id="val-ask-ai-btn" class="news-filter-pill active" title="Pin this security in AI Analyst chat">💬 Ask AI</button>
                     <button type="button" id="val-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
                 </div>
             </div>

@@ -331,6 +331,13 @@ async function loadIndexExplorer(indexName, forceRefresh = false) {
 
         idxState.targetTab = data.target_tab || (idx === 'IFIX' ? 'br-fiis' : 'br-stocks');
         idxState.constituents = data.constituents || [];
+        state.currentExplorerIndex = {
+            index: idxState.index,
+            market: idxState.market,
+            targetTab: idxState.targetTab,
+            constituents: idxState.constituents,
+        };
+        callbacks.notifyChatContextChanged();
 
         const tabLabel = _labelForTargetTab(idxState.targetTab);
         const capNote = (data.market === 'US' && data.count > 100) ? `Top 100 of ${idx}` : idx;

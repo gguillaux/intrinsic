@@ -3,9 +3,9 @@ import hmac
 import logging
 import os
 import re
-from typing import List, Optional
+from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..services.data_service import (
@@ -27,6 +27,13 @@ from ..services.news_service import (
 from ..services.proventos_service import get_proventos_calendar, get_us_dividends_calendar
 from ..services.sec_news_service import fetch_and_store_sec_news
 from ..services.valuation_service import evaluate_ticker, reset_valuation_cache
+from ..services.chat_service import (
+    exchange_openrouter_code,
+    list_providers,
+    resolve_api_key,
+    stream_chat_completion,
+    verify_provider_connection,
+)
 from ..models import ParsedMetricsCache
 
 logger = logging.getLogger(__name__)
@@ -374,3 +381,92 @@ def get_readme():
             return f.read()
     except FileNotFoundError:
         return PlainTextResponse("README.md not found.", status_code=404)
+
+
+# --- AI Analyst Chat Endpoints ---
+
+class ChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=12000)
+
+
+class ChatRequest(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=40)
+    model: Optional[str] = Field(default=None, max_length=120)
+    messages: List[ChatMessage] = Field(..., min_length=1, max_length=30)
+    context: Optional[Dict[str, Any]] = None
+
+
+class ChatVerifyRequest(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=40)
+    model: Optional[str] = Field(default=None, max_length=120)
+
+
+class OpenRouterExchangeRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=512)
+    code_verifier: str = Field(..., min_length=32, max_length=256)
+
+
+@router.get("/chat/providers")
+def get_chat_providers():
+    """Return public descriptors for supported LLM providers."""
+    return {"providers": list_providers()}
+
+
+@router.post("/chat/verify")
+async def verify_chat_provider(
+    req: ChatVerifyRequest,
+    x_llm_key: Optional[str] = Header(default=None, alias="X-LLM-Key"),
+):
+    """Validate provider credentials against the official allowlisted endpoint."""
+    try:
+        api_key = resolve_api_key(req.provider, x_llm_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+    try:
+        return await verify_provider_connection(req.provider, req.model, api_key)
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/chat/openrouter/exchange")
+async def openrouter_exchange(req: OpenRouterExchangeRequest):
+    """Exchange an OpenRouter OAuth PKCE authorization code for an API key."""
+    try:
+        key = await exchange_openrouter_code(req.code, req.code_verifier)
+        return {"key": key}
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@router.post("/chat")
+async def chat_stream(
+    req: ChatRequest,
+    x_llm_key: Optional[str] = Header(default=None, alias="X-LLM-Key"),
+):
+    """Stream normalized SSE chat completions grounded in live Intrinsic context."""
+    try:
+        api_key = resolve_api_key(req.provider, x_llm_key)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except PermissionError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+
+    msg_dicts = [{"role": m.role, "content": m.content} for m in req.messages]
+    return StreamingResponse(
+        stream_chat_completion(
+            provider_id=req.provider,
+            model=req.model,
+            messages=msg_dicts,
+            context=req.context,
+            api_key=api_key,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

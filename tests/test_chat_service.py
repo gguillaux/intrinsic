@@ -1,0 +1,372 @@
+"""
+Tests for multi-provider AI Analyst chat service and /api/chat endpoints.
+"""
+import datetime
+import json
+from contextlib import asynccontextmanager
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from peewee import SqliteDatabase
+
+from app.main import app
+from app.models import InsiderTrade, News, ParsedMetricsCache, Provento
+from app.services.chat_service import (
+    MAX_CONTEXT_CHARS,
+    build_system_prompt,
+    enrich_pinned_tickers_from_db,
+    list_providers,
+    parse_anthropic_sse_line,
+    parse_openai_sse_line,
+    resolve_api_key,
+    sanitize_error,
+)
+
+client = TestClient(app)
+
+
+class TestProviderConfigAndSecurity:
+    def test_list_providers_includes_all_supported(self, monkeypatch):
+        monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        items = list_providers()
+        by_id = {p["id"]: p for p in items}
+        for expected in ("gemini", "claude", "grok", "copilot", "openrouter", "openai", "ollama"):
+            assert expected in by_id
+            assert "url" not in by_id[expected]
+        assert by_id["gemini"]["env_configured"] is True
+        assert by_id["claude"]["env_configured"] is False
+        assert by_id["ollama"]["auth_type"] == "none"
+
+    def test_resolve_api_key_rejects_unknown_provider(self):
+        with pytest.raises(ValueError, match="Unsupported LLM provider"):
+            resolve_api_key("http://evil.example/api", "secret")
+
+    def test_resolve_api_key_missing_raises_permission_error(self, monkeypatch):
+        monkeypatch.delenv("XAI_API_KEY", raising=False)
+        with pytest.raises(PermissionError, match="Missing API key"):
+            resolve_api_key("grok", None)
+
+    def test_resolve_api_key_ollama_allows_empty(self):
+        assert resolve_api_key("ollama", None) == ""
+
+    def test_sanitize_error_redacts_key_and_truncates(self):
+        secret = "sk-super-secret-12345"
+        raw = f"Auth failed for {secret}: " + ("x" * 400)
+        cleaned = sanitize_error(raw, secret)
+        assert secret not in cleaned
+        assert "[REDACTED]" in cleaned
+        assert len(cleaned) == 300
+
+
+class TestSseParsers:
+    def test_parse_openai_sse_line(self):
+        assert parse_openai_sse_line('data: {"choices":[{"delta":{"content":"Hello"}}]}') == "Hello"
+        assert parse_openai_sse_line('data: {"choices":[{"delta":{}}]}') is None
+        assert parse_openai_sse_line("data: [DONE]") is None
+        assert parse_openai_sse_line("event: ping") is None
+        assert parse_openai_sse_line("data: {malformed") is None
+
+    def test_parse_anthropic_sse_line(self):
+        assert (
+            parse_anthropic_sse_line(
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"World"}}'
+            )
+            == "World"
+        )
+        assert parse_anthropic_sse_line('data: {"type":"message_start"}') is None
+        assert parse_anthropic_sse_line('data: {"type":"content_block_delta","delta":{"type":"input_json_delta"}}') is None
+        assert parse_anthropic_sse_line("data: {bad") is None
+
+
+class TestContextAndDbEnrichment:
+    def test_build_system_prompt_includes_context_and_caps_length(self):
+        context = {
+            "tab": "us-reits",
+            "tab_title": "US REITs",
+            "active_index": "RWR",
+            "filters": {"hide_mreits": True},
+            "total_rows": 2,
+            "visible_rows": [
+                {"final_rank": 1, "ticker": "O", "ffo_yield": 7.25, "dividend_yield": 5.6},
+                {"final_rank": 2, "ticker": "ADC", "ffo_yield": 6.4, "dividend_yield": 4.2},
+            ],
+            "pinned_tickers": [
+                {
+                    "ticker": "O",
+                    "metrics": {"ticker": "O", "p_ffo": 13.75, "ffo_payout": 77.0},
+                    "valuation": {"model_used": "Gordon DDM", "fair_value_base": 62.5},
+                }
+            ],
+        }
+        with patch("app.services.chat_service.enrich_pinned_tickers_from_db", return_value=[{"ticker": "O"}]):
+            prompt = build_system_prompt(context)
+        assert "Active Tab: US REITs (us-reits)" in prompt
+        assert "Active Index: RWR" in prompt
+        assert '"hide_mreits": true' in prompt
+        assert "O" in prompt and "7.25" in prompt
+        assert "Gordon DDM" in prompt
+
+        # Verify large context truncation (cells are capped at 60 chars, so use a huge filters dict)
+        huge_context = {
+            "tab": "br-stocks",
+            "filters": {"blob": "A" * (MAX_CONTEXT_CHARS + 5000)},
+        }
+        huge_prompt = build_system_prompt(huge_context)
+        assert len(huge_prompt) < MAX_CONTEXT_CHARS + 2000
+        assert "[context truncated]" in huge_prompt
+
+    def test_enrich_pinned_tickers_from_isolated_db(self):
+        test_db = SqliteDatabase(":memory:")
+        models = [ParsedMetricsCache, News, Provento, InsiderTrade]
+        with test_db.bind_ctx(models):
+            test_db.create_tables(models)
+            ParsedMetricsCache.create(
+                ticker="PETR4.SA",
+                data=json.dumps({"ticker": "PETR4.SA", "price": 38.5, "pe": 4.2, "ignored_key": "x"}),
+            )
+            News.create(
+                title="PETR4 Dividend Announcement",
+                link="https://example.com/1",
+                published_at=datetime.datetime(2026, 12, 1, 18, 0),
+                source="B3",
+                market="BR",
+                asset="PETR",
+                news_type="Aviso aos Acionistas",
+                category="proventos",
+            )
+            Provento.create(
+                ticker="PETR4.SA",
+                asset_root="PETR",
+                kind="DIVIDENDO",
+                value_gross=1.25,
+                value_net=1.25,
+                data_com="2026-12-10",
+                pay_date="2026-12-20",
+            )
+            InsiderTrade.create(
+                accession="0001",
+                cik="0000123456",
+                ticker="AAPL",
+                insider_name="Tim Cook",
+                insider_role="CEO",
+                transaction_code="S",
+                shares=1000.0,
+                price=220.0,
+                value_usd=220000.0,
+                trade_date="2026-12-05",
+            )
+
+            enriched = enrich_pinned_tickers_from_db(["PETR4.SA", "AAPL"])
+            by_tk = {e["ticker"]: e for e in enriched}
+            assert by_tk["PETR4.SA"]["cached_metrics"]["price"] == 38.5
+            assert "ignored_key" not in by_tk["PETR4.SA"]["cached_metrics"]
+            assert by_tk["PETR4.SA"]["recent_filings"][0]["title"] == "PETR4 Dividend Announcement"
+            assert by_tk["PETR4.SA"]["recent_proventos"][0]["value_net"] == 1.25
+            assert by_tk["AAPL"]["recent_insiders"][0]["insider_name"] == "Tim Cook"
+
+
+class _FakeStreamResponse:
+    def __init__(self, status_code: int, lines: list[str], body: bytes = b""):
+        self.status_code = status_code
+        self._lines = lines
+        self._body = body
+
+    async def aiter_lines(self):
+        for line in self._lines:
+            yield line
+
+    async def aread(self):
+        return self._body
+
+
+class _FakePostResponse:
+    def __init__(self, status_code: int, json_data=None, text: str = ""):
+        self.status_code = status_code
+        self._json_data = json_data or {}
+        self.text = text
+
+    def json(self):
+        return self._json_data
+
+
+def _make_fake_async_client(stream_resp=None, post_resp=None):
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        @asynccontextmanager
+        async def stream(self, method, url, headers=None, json=None):
+            yield stream_resp
+
+        async def post(self, url, headers=None, json=None):
+            return post_resp
+
+    return _FakeAsyncClient
+
+
+class TestChatEndpoints:
+    def test_get_providers_endpoint(self):
+        resp = client.get("/api/chat/providers")
+        assert resp.status_code == 200
+        ids = {p["id"] for p in resp.json()["providers"]}
+        assert {"gemini", "claude", "grok", "copilot", "openrouter", "openai", "ollama"}.issubset(ids)
+
+    def test_chat_rejects_unknown_provider_and_missing_key(self, monkeypatch):
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        r1 = client.post(
+            "/api/chat",
+            json={"provider": "unknown", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r1.status_code == 400
+
+        r2 = client.post(
+            "/api/chat",
+            json={"provider": "gemini", "messages": [{"role": "user", "content": "hi"}]},
+        )
+        assert r2.status_code == 401
+
+    def test_chat_streams_openai_compatible_sse(self):
+        fake_stream = _FakeStreamResponse(
+            200,
+            [
+                'data: {"choices":[{"delta":{"content":"Top "}}]}',
+                'data: {"choices":[{"delta":{"content":"REIT is O"}}]}',
+                "data: [DONE]",
+            ],
+        )
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(stream_resp=fake_stream),
+        ):
+            resp = client.post(
+                "/api/chat",
+                headers={"X-LLM-Key": "fake-gemini-key"},
+                json={
+                    "provider": "gemini",
+                    "messages": [{"role": "user", "content": "Analyze"}],
+                },
+            )
+        assert resp.status_code == 200
+        assert "text/event-stream" in resp.headers["content-type"]
+        frames = [
+            json.loads(line[5:].strip())
+            for line in resp.text.splitlines()
+            if line.startswith("data:")
+        ]
+        assert frames == [
+            {"delta": "Top "},
+            {"delta": "REIT is O"},
+            {"done": True},
+        ]
+
+    def test_chat_streams_anthropic_sse(self):
+        fake_stream = _FakeStreamResponse(
+            200,
+            [
+                'data: {"type":"message_start"}',
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude says hi"}}',
+                'data: {"type":"message_stop"}',
+            ],
+        )
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(stream_resp=fake_stream),
+        ):
+            resp = client.post(
+                "/api/chat",
+                headers={"X-LLM-Key": "fake-claude-key"},
+                json={
+                    "provider": "claude",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                },
+            )
+        assert resp.status_code == 200
+        frames = [
+            json.loads(line[5:].strip())
+            for line in resp.text.splitlines()
+            if line.startswith("data:")
+        ]
+        assert frames == [{"delta": "Claude says hi"}, {"done": True}]
+
+    def test_chat_upstream_401_emits_redacted_error_frame(self):
+        secret = "sk-my-secret-token"
+        fake_stream = _FakeStreamResponse(
+            401, [], body=f"Invalid key {secret}".encode("utf-8")
+        )
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(stream_resp=fake_stream),
+        ):
+            resp = client.post(
+                "/api/chat",
+                headers={"X-LLM-Key": secret},
+                json={
+                    "provider": "grok",
+                    "messages": [{"role": "user", "content": "Hello"}],
+                },
+            )
+        assert resp.status_code == 200
+        frames = [
+            json.loads(line[5:].strip())
+            for line in resp.text.splitlines()
+            if line.startswith("data:")
+        ]
+        assert len(frames) == 1
+        assert "error" in frames[0]
+        assert secret not in frames[0]["error"]
+        assert "[REDACTED]" in frames[0]["error"]
+
+    def test_verify_provider_success_and_redacted_failure(self):
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(post_resp=_FakePostResponse(200, {"id": "ok"})),
+        ):
+            ok_resp = client.post(
+                "/api/chat/verify",
+                headers={"X-LLM-Key": "sk-good-key-123"},
+                json={"provider": "gemini", "model": "gemini-2.5-flash"},
+            )
+        assert ok_resp.status_code == 200
+        assert ok_resp.json() == {
+            "ok": True,
+            "provider": "gemini",
+            "model": "gemini-2.5-flash",
+        }
+
+        secret = "sk-bad-key-999"
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(
+                post_resp=_FakePostResponse(401, text=f"Rejected {secret}")
+            ),
+        ):
+            err_resp = client.post(
+                "/api/chat/verify",
+                headers={"X-LLM-Key": secret},
+                json={"provider": "openai"},
+            )
+        assert err_resp.status_code == 502
+        assert secret not in err_resp.json()["detail"]
+        assert "[REDACTED]" in err_resp.json()["detail"]
+
+    def test_openrouter_exchange_success(self):
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(
+                post_resp=_FakePostResponse(200, {"key": "sk-or-oauth-key"})
+            ),
+        ):
+            resp = client.post(
+                "/api/chat/openrouter/exchange",
+                json={"code": "auth-code-123", "code_verifier": "v" * 48},
+            )
+        assert resp.status_code == 200
+        assert resp.json() == {"key": "sk-or-oauth-key"}

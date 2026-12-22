@@ -1,7 +1,7 @@
 /**
  * Intrinsic Valuation Modal (Two-Stage FCFF DCF, Justified P/B, Gordon DDM + 2D sensitivity).
  */
-import { API_BASE, callbacks } from './state.js';
+import { API_BASE, callbacks, state } from './state.js';
 import { escapeHTML } from './utils.js';
 
 let valModal, valModalTitle, valModalSubtitle, valModalBody, valModelSelect, valCloseBtn;
@@ -14,7 +14,15 @@ export function initValuationModal() {
     valModalBody = document.getElementById('val-modal-body');
     valModelSelect = document.getElementById('val-model-select');
     valCloseBtn = document.getElementById('val-close-btn');
+    const valAskAiBtn = document.getElementById('val-ask-ai-btn');
 
+    if (valAskAiBtn) {
+        valAskAiBtn.addEventListener('click', () => {
+            if (!valCurrentTicker) return;
+            valModal.style.display = 'none';
+            callbacks.openChatWithTicker(valCurrentTicker);
+        });
+    }
     if (valCloseBtn) valCloseBtn.addEventListener('click', () => { valModal.style.display = 'none'; });
     if (valModal) {
         valModal.addEventListener('click', (e) => {
@@ -49,6 +57,16 @@ export async function openValuationModal(ticker, model = 'auto', overrides = nul
         const resp = await fetch(`${API_BASE}/valuation/${encodeURIComponent(ticker)}?${params.toString()}`);
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
+
+        // Cache latest valuation (cap at 10 entries) for AI Analyst context
+        if (data && data.ticker) {
+            state.lastValuations[data.ticker] = data;
+            const valKeys = Object.keys(state.lastValuations);
+            if (valKeys.length > 10) {
+                delete state.lastValuations[valKeys[0]];
+            }
+            callbacks.notifyChatContextChanged();
+        }
 
         const curSym = data.currency === 'BRL' ? 'R$' : '$';
         const fmtP = (v) => (v != null ? `${curSym} ${Number(v).toFixed(2)}` : '-');

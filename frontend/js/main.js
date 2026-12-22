@@ -3,6 +3,7 @@
  * Wires shared callbacks, theme/sidebar boot, endpoint routing, and tab loading.
  */
 import { loadAboutPage } from './about.js';
+import { initChatDrawer } from './chat.js';
 import { exportDataToCSV } from './csv.js';
 import { applyViewMode } from './grid.js';
 import { initIndicesExplorer } from './indices.js';
@@ -106,6 +107,7 @@ export async function loadTabData(tabId) {
         dom.filtersContainer.style.display = 'none';
         if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
         callbacks.loadIndexExplorer(dom.indexSelect ? dom.indexSelect.value : 'IBOV', false);
+        callbacks.notifyChatContextChanged();
         return;
     }
     if (config.type === 'about') {
@@ -115,6 +117,7 @@ export async function loadTabData(tabId) {
         dom.filtersContainer.style.display = 'none';
         if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
         loadAboutPage();
+        callbacks.notifyChatContextChanged();
         return;
     }
 
@@ -215,6 +218,7 @@ export async function loadTabData(tabId) {
         if (state.currentViewMode !== 'grid' || (tabId !== 'br-stocks' && tabId !== 'us-stocks' && tabId !== 'us-reits' && tabId !== 'br-fiis')) {
             dom.tableContainer.style.display = 'block';
         }
+        callbacks.notifyChatContextChanged();
     }
 }
 
@@ -282,6 +286,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (dom.searchInput) {
         dom.searchInput.addEventListener('input', debounce(() => {
             renderTableBody(getFilteredData(), TAB_CONFIG[state.currentTab].type);
+            callbacks.notifyChatContextChanged();
         }, 300));
     }
     if (dom.manualAssetsCheckbox) {
@@ -309,6 +314,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (state.currentTab === 'us-reits') {
                 renderTableBody(getFilteredData(), TAB_CONFIG[state.currentTab].type);
                 applyViewMode();
+                callbacks.notifyChatContextChanged();
             }
         });
     }
@@ -324,6 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initNewsControls();
     initValuationModal();
     initIndicesExplorer();
+    initChatDrawer();
 
     // Load initial tab
     loadTabData(state.currentTab);

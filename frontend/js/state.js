@@ -29,6 +29,11 @@ export const state = {
     // Temporary in-memory index view per tab (resets on reload; never touches localStorage)
     tempIndexOverride: { 'br-stocks': null, 'br-fiis': null, 'us-stocks': null, 'us-reits': null },
     hideMreits: localStorage.getItem('us_reits_hide_mreits') === 'true',
+    // Embedded AI Analyst chat state
+    chatOpen: localStorage.getItem('ai_chat_open') === 'true',
+    chatPinnedTickers: [],
+    lastValuations: {},
+    currentExplorerIndex: null,
     // News state
     currentNewsMarket: localStorage.getItem('news_market') || 'BR',
     newsWatchOnly: localStorage.getItem('news_watch_only') === 'true',
@@ -51,6 +56,8 @@ export const callbacks = {
     openValuationModal: () => {},
     openTickerDrawer: () => {},
     loadIndexExplorer: () => {},
+    openChatWithTicker: () => {},
+    notifyChatContextChanged: () => {},
 };
 
 export function initDom() {
@@ -96,5 +103,7 @@ export function initDom() {
         indexOverrideBanner: document.getElementById('index-override-banner'),
         indexOverrideText: document.getElementById('index-override-text'),
         indexOverrideResetBtn: document.getElementById('index-override-reset-btn'),
+        aiChatToggleBtn: document.getElementById('ai-chat-toggle-btn'),
+        aiChatDrawer: document.getElementById('ai-chat-drawer'),
     });
 }
