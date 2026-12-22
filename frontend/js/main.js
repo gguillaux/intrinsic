@@ -1,0 +1,310 @@
+/**
+ * Application entry point (ES module).
+ * Wires shared callbacks, theme/sidebar boot, endpoint routing, and tab loading.
+ */
+import { loadAboutPage } from './about.js';
+import { exportDataToCSV } from './csv.js';
+import { applyViewMode } from './grid.js';
+import { initIndicesExplorer } from './indices.js';
+import { initNewsControls, parseNewsItems } from './news.js';
+import { initSettingsModal } from './settings.js';
+import { API_BASE, TAB_CONFIG, callbacks, dom, initDom, state } from './state.js';
+import { getFilteredData, renderTableBody, renderTableHeaders, sortData } from './tables.js';
+import { debounce, escapeHTML } from './utils.js';
+import { initValuationModal } from './valuation.js';
+
+function getEndpoint(tabId) {
+    let manualTickers = '';
+    if ((tabId === 'br-stocks' || tabId === 'us-stocks') && dom.manualAssetsCheckbox && dom.manualAssetsCheckbox.checked) {
+        manualTickers = dom.manualAssetsTextarea.value.trim().split(/[\s,]+/).filter(Boolean).join(',');
+    }
+
+    if (tabId === 'br-stocks') {
+        if (manualTickers) return `/stocks/br?tickers=${manualTickers}`;
+        if (state.tempIndexOverride['br-stocks']) {
+            return `/stocks/br?index=${encodeURIComponent(state.tempIndexOverride['br-stocks'])}`;
+        }
+        const devConf = localStorage.getItem('cfg_br');
+        return devConf ? `/stocks/br?tickers=${devConf}` : `/stocks/br?index=${dom.indexSelect.value}`;
+    }
+    if (tabId === 'us-stocks') {
+        if (manualTickers) return `/stocks/us?tickers=${manualTickers}`;
+        if (state.tempIndexOverride['us-stocks']) {
+            return `/stocks/us?index=${encodeURIComponent(state.tempIndexOverride['us-stocks'])}&top=100`;
+        }
+        const devConf = localStorage.getItem('cfg_us');
+        return devConf ? `/stocks/us?tickers=${devConf}` : `/stocks/us`;
+    }
+    if (tabId === 'br-fiis') {
+        const ntnb = parseFloat(localStorage.getItem('cfg_ntnb')) || 6.00;
+        const spread = parseFloat(localStorage.getItem('cfg_spread')) || 4.00;
+        const rawSelic = localStorage.getItem('cfg_selic');
+        const selicOverride = rawSelic ? parseFloat(rawSelic) : NaN;
+        let url;
+        if (state.tempIndexOverride['br-fiis']) {
+            url = `/fiis/br?index=${encodeURIComponent(state.tempIndexOverride['br-fiis'])}`;
+        } else {
+            const devConf = localStorage.getItem('cfg_fiis');
+            url = devConf ? `/fiis/br?tickers=${devConf}` : `/fiis/br`;
+        }
+        url += (url.includes('?') ? '&' : '?') + `ntnb=${ntnb}&spread=${spread}`;
+        if (!isNaN(selicOverride)) url += `&selic=${selicOverride}`;
+        return url;
+    }
+    if (tabId === 'us-reits') {
+        if (state.tempIndexOverride['us-reits']) {
+            return `/reits/us?index=${encodeURIComponent(state.tempIndexOverride['us-reits'])}&top=100`;
+        }
+        const devConf = localStorage.getItem('cfg_reits');
+        return devConf ? `/reits/us?tickers=${devConf}` : `/reits/us`;
+    }
+    if (tabId === 'market-news') {
+        const params = new URLSearchParams();
+        params.set('market', state.currentNewsMarket);
+        const fromVal = dom.newsDateFrom ? dom.newsDateFrom.value.trim() : '';
+        const toVal = dom.newsDateTo ? dom.newsDateTo.value.trim() : '';
+        if (fromVal) params.set('from', fromVal);
+        if (toVal) params.set('to', toVal);
+        if (state.activeNewsCategories.size > 0 && state.activeNewsCategories.size < 5) {
+            params.set('categories', Array.from(state.activeNewsCategories).join(','));
+        }
+        if (state.selectedNewsTypes.size > 0) {
+            params.set('types', Array.from(state.selectedNewsTypes).join(','));
+        }
+        params.set('limit', '500');
+        if (state.currentNewsMarket === 'US') {
+            const usWatch = [
+                localStorage.getItem('cfg_us') || '',
+                localStorage.getItem('cfg_reits') || '',
+            ].map(s => s.trim()).filter(Boolean);
+            if (usWatch.length) params.set('watch', usWatch.join(','));
+        } else {
+            const watchParts = [
+                localStorage.getItem('cfg_br') || '',
+                localStorage.getItem('cfg_fiis') || '',
+            ].map(s => s.trim()).filter(Boolean);
+            if (watchParts.length) params.set('watch', watchParts.join(','));
+            if (dom.indexSelect && dom.indexSelect.value) params.set('index', dom.indexSelect.value);
+        }
+        return `/news?${params.toString()}`;
+    }
+    return '';
+}
+
+export async function loadTabData(tabId) {
+    if (state.currentController) state.currentController.abort();
+    state.currentController = new AbortController();
+
+    const config = TAB_CONFIG[tabId];
+    dom.pageTitle.textContent = config.title;
+    dom.pageSubtitle.textContent = config.subtitle;
+
+    if (config.type === 'config') {
+        dom.configSection.style.display = 'block';
+        dom.dataSection.style.display = 'none';
+        if (dom.aboutSection) dom.aboutSection.style.display = 'none';
+        dom.filtersContainer.style.display = 'none';
+        if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
+        callbacks.loadIndexExplorer(dom.indexSelect ? dom.indexSelect.value : 'IBOV', false);
+        return;
+    }
+    if (config.type === 'about') {
+        dom.configSection.style.display = 'none';
+        dom.dataSection.style.display = 'none';
+        if (dom.aboutSection) dom.aboutSection.style.display = 'block';
+        dom.filtersContainer.style.display = 'none';
+        if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
+        loadAboutPage();
+        return;
+    }
+
+    dom.configSection.style.display = 'none';
+    dom.dataSection.style.display = 'block';
+    if (dom.aboutSection) dom.aboutSection.style.display = 'none';
+    dom.filtersContainer.style.display = 'flex';
+
+    if (tabId === 'market-news') {
+        state.newsShowAll = false;
+        dom.pageSubtitle.textContent = state.currentNewsMarket === 'US'
+            ? 'Latest US corporate filings (SEC EDGAR — 8-K, 10-Q, 10-K, Form 4, 13D)'
+            : 'Latest corporate and economic announcements (B3)';
+        if (dom.newsMarketToggle) dom.newsMarketToggle.style.display = 'flex';
+        if (dom.newsRangeBar) dom.newsRangeBar.style.display = 'flex';
+        if (dom.newsTypesDropdown) dom.newsTypesDropdown.style.display = 'inline-block';
+        if (dom.newsControlsBar) dom.newsControlsBar.style.display = 'flex';
+        if (dom.newsProventosBtn) dom.newsProventosBtn.style.display = 'inline-block';
+        if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
+        if (dom.exportBtn) dom.exportBtn.style.display = 'none';
+    } else {
+        if (dom.newsMarketToggle) dom.newsMarketToggle.style.display = 'none';
+        if (dom.newsRangeBar) dom.newsRangeBar.style.display = 'none';
+        if (dom.newsTypesDropdown) dom.newsTypesDropdown.style.display = 'none';
+        if (dom.newsControlsBar) dom.newsControlsBar.style.display = 'none';
+        if (dom.exportBtn) dom.exportBtn.style.display = 'block';
+    }
+
+    if (tabId === 'br-stocks' || tabId === 'us-stocks') {
+        if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'block';
+        if (dom.viewToggleBtn) dom.viewToggleBtn.style.display = 'inline-block';
+    } else {
+        if (dom.manualAssetsSection) dom.manualAssetsSection.style.display = 'none';
+        if (dom.viewToggleBtn) {
+            dom.viewToggleBtn.style.display = (tabId === 'us-reits' || tabId === 'br-fiis') ? 'inline-block' : 'none';
+        }
+        if (tabId !== 'us-reits' && tabId !== 'br-fiis') state.currentViewMode = 'table';
+    }
+
+    if (dom.indexOverrideBanner) {
+        const activeIdx = state.tempIndexOverride[tabId];
+        if (activeIdx) {
+            dom.indexOverrideText.textContent = `📊 Viewing index: ${activeIdx} (temporary — your Settings list is unchanged)`;
+            dom.indexOverrideBanner.style.display = 'flex';
+        } else {
+            dom.indexOverrideBanner.style.display = 'none';
+        }
+    }
+
+    dom.tableContainer.style.display = 'none';
+    if (dom.valuationGrid) dom.valuationGrid.style.display = 'none';
+    dom.loader.style.display = 'flex';
+    dom.tableBody.innerHTML = '';
+    dom.searchInput.value = '';
+    state.activeFilters = {};
+    state.currentSort = { column: null, asc: true };
+
+    try {
+        renderTableHeaders(config.type);
+        const endpoint = getEndpoint(tabId);
+        const response = await fetch(`${API_BASE}${endpoint}`, { signal: state.currentController.signal });
+        if (!response.ok) throw new Error('Network response was not ok');
+        const data = await response.json();
+
+        if (tabId === 'market-news') {
+            parseNewsItems(data);
+            data.sort((a, b) => {
+                const wa = a.in_watchlist ? 1 : 0;
+                const wb = b.in_watchlist ? 1 : 0;
+                if (wa !== wb) return wb - wa;
+                return String(b.published_at || '').localeCompare(String(a.published_at || ''));
+            });
+        }
+
+        state.currentData = data;
+        if (config.type === 'stock' || (config.type === 'reit' && state.currentTab === 'br-fiis') || state.currentTab === 'us-reits') {
+            if (!state.currentSort.column) state.currentSort = { column: 'final_rank', asc: true };
+        }
+        if (state.currentSort.column) sortData();
+        renderTableBody(getFilteredData(), config.type);
+        applyViewMode();
+    } catch (error) {
+        if (error.name === 'AbortError') return;
+        let colspan = 17;
+        if (config.type === 'reit' && tabId !== 'br-fiis') colspan = 6;
+        else if (config.type === 'news') colspan = 7;
+        dom.tableBody.innerHTML = `<tr><td colspan="${colspan}" class="bad-metric" style="text-align: center;">Error fetching data: ${escapeHTML(error.message)}</td></tr>`;
+    } finally {
+        dom.loader.style.display = 'none';
+        if (state.currentViewMode !== 'grid' || (tabId !== 'br-stocks' && tabId !== 'us-stocks' && tabId !== 'us-reits' && tabId !== 'br-fiis')) {
+            dom.tableContainer.style.display = 'block';
+        }
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    initDom();
+
+    // Register shared cross-module callbacks
+    callbacks.loadTabData = loadTabData;
+    callbacks.renderTableHeaders = renderTableHeaders;
+    callbacks.renderTableBody = renderTableBody;
+    callbacks.getFilteredData = getFilteredData;
+    callbacks.applyViewMode = applyViewMode;
+
+    // Theme & Sidebar boot
+    const savedTheme = localStorage.getItem('theme') || 'dark';
+    document.body.classList.add(savedTheme === 'light' ? 'theme-light' : 'theme-dark');
+
+    const sidebar = document.getElementById('sidebar');
+    const sidebarToggle = document.getElementById('sidebar-toggle');
+    if (localStorage.getItem('sidebar_collapsed') === 'true') {
+        sidebar.classList.add('collapsed');
+        sidebarToggle.textContent = '✕';
+    }
+    sidebarToggle.addEventListener('click', () => {
+        sidebar.classList.toggle('collapsed');
+        const isCollapsed = sidebar.classList.contains('collapsed');
+        sidebarToggle.textContent = isCollapsed ? '✕' : '☰';
+        localStorage.setItem('sidebar_collapsed', isCollapsed);
+    });
+
+    // Sync cache config on boot
+    const initCacheHours = localStorage.getItem('cfg_cache_hours');
+    if (initCacheHours) {
+        fetch(`${API_BASE}/cache/config`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hours: parseInt(initCacheHours, 10) || 24 }),
+        }).catch(err => console.error('Failed to sync cache config on boot', err));
+    }
+
+    // Top-level navigation & toolbar bindings
+    dom.navItems.forEach(item => {
+        item.addEventListener('click', (e) => {
+            dom.navItems.forEach(nav => nav.classList.remove('active'));
+            e.currentTarget.classList.add('active');
+            state.currentTab = e.currentTarget.dataset.tab;
+            loadTabData(state.currentTab);
+        });
+    });
+
+    if (dom.indexSelect) {
+        dom.indexSelect.addEventListener('change', () => {
+            callbacks.loadIndexExplorer(dom.indexSelect.value, false);
+        });
+    }
+    if (dom.indexOverrideResetBtn) {
+        dom.indexOverrideResetBtn.addEventListener('click', () => {
+            if (state.tempIndexOverride[state.currentTab]) {
+                state.tempIndexOverride[state.currentTab] = null;
+                loadTabData(state.currentTab);
+            }
+        });
+    }
+    if (dom.refreshBtn) dom.refreshBtn.addEventListener('click', () => loadTabData(state.currentTab));
+    if (dom.searchInput) {
+        dom.searchInput.addEventListener('input', debounce(() => {
+            renderTableBody(getFilteredData(), TAB_CONFIG[state.currentTab].type);
+        }, 300));
+    }
+    if (dom.manualAssetsCheckbox) {
+        dom.manualAssetsCheckbox.addEventListener('change', (e) => {
+            if (dom.manualAssetsContainer) {
+                dom.manualAssetsContainer.style.display = e.target.checked ? 'block' : 'none';
+            }
+        });
+    }
+    if (dom.exportBtn) {
+        dom.exportBtn.addEventListener('click', () => {
+            if (!state.currentData || state.currentData.length === 0) {
+                alert('No data to export.');
+                return;
+            }
+            exportDataToCSV(state.currentData, TAB_CONFIG[state.currentTab].type);
+        });
+    }
+    if (dom.viewToggleBtn) {
+        dom.viewToggleBtn.addEventListener('click', () => {
+            state.currentViewMode = state.currentViewMode === 'table' ? 'grid' : 'table';
+            applyViewMode();
+        });
+    }
+
+    // Initialize feature modules
+    initSettingsModal();
+    initNewsControls();
+    initValuationModal();
+    initIndicesExplorer();
+
+    // Load initial tab
+    loadTabData(state.currentTab);
+});
