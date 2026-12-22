@@ -28,8 +28,22 @@ jobs:
       - name: Run pytest
         run: pytest -q
 
-      - name: Check frontend JS module syntax
+      - name: Check frontend ES module syntax
         run: |
-          for f in frontend/js/*.js; do
-            node --check "$f"
-          done
+          node --experimental-vm-modules --input-type=module -e "
+          import fs from 'fs';
+          import path from 'path';
+          import vm from 'vm';
+          let failed = 0;
+          for (const f of fs.readdirSync('frontend/js').filter(x => x.endsWith('.js')).sort()) {
+            const code = fs.readFileSync(path.join('frontend/js', f), 'utf8');
+            try {
+              new vm.SourceTextModule(code, { identifier: f });
+              console.log('OK:', f);
+            } catch (e) {
+              console.error('FAIL:', f, e.message);
+              failed++;
+            }
+          }
+          process.exit(failed);
+          "

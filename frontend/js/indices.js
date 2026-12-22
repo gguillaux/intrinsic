@@ -404,10 +404,6 @@ if (idxAddAllBtn) {
         renderIndexConstituents();
     });
 }
-    });
-}
-syncNewsAlertsState();
-
 
     callbacks.loadIndexExplorer = loadIndexExplorer;
 }

@@ -571,7 +571,9 @@ if (dom.newsAlertsBtn) {
         }
         localStorage.setItem('news_alerts_enabled', String(state.newsAlertsEnabled));
         syncNewsAlertsState();
+    });
+}
+syncNewsAlertsState();
 
-
-    callbacks.openTickerDrawer = openTickerDrawer;
+callbacks.openTickerDrawer = openTickerDrawer;
 }
