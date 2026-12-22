@@ -1,6 +1,7 @@
 """Tests for domain calculation functions — pure logic, no mocks needed."""
 import pytest
 from app.domain.calculations import (
+    compute_altman_z,
     compute_ceiling_price,
     compute_sharpe_ratio,
     compute_total_return_12m,
@@ -526,3 +527,22 @@ class TestEnhancedRanking:
 
 
 
+
+
+class TestAltmanZScore:
+    def test_standard_altman_z(self):
+        # X1=0.2, X2=0.3, X3=0.15, X4=2.0, X5=1.0 -> 0.24 + 0.42 + 0.495 + 1.2 + 1.0 = 3.355 -> 3.36
+        z = compute_altman_z(
+            working_capital=200,
+            retained_earnings=300,
+            ebit=150,
+            market_cap=1000,
+            total_liabilities=500,
+            revenue=1000,
+            total_assets=1000,
+        )
+        assert z == 3.35
+
+    def test_missing_or_zero_assets_returns_none(self):
+        assert compute_altman_z(100, 100, 50, 500, 200, 300, 0) is None
+        assert compute_altman_z(None, 100, 50, 500, 200, 300, 1000) is None

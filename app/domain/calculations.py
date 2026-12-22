@@ -99,6 +99,35 @@ def compute_roic(
     return round((nopat / invested_capital) * 100.0, 2)
 
 
+# --- Altman Z-Score ---
+
+def compute_altman_z(
+    working_capital: Optional[float],
+    retained_earnings: Optional[float],
+    ebit: Optional[float],
+    market_cap: Optional[float],
+    total_liabilities: Optional[float],
+    revenue: Optional[float],
+    total_assets: Optional[float],
+) -> Optional[float]:
+    """
+    Computes the classic Altman Z-Score for public manufacturing/operating firms:
+        Z = 1.2*X1 + 1.4*X2 + 3.3*X3 + 0.6*X4 + 1.0*X5
+    Returns None if total_assets <= 0 or required inputs are missing.
+    """
+    if total_assets is None or total_assets <= 0:
+        return None
+    if any(v is None for v in (working_capital, retained_earnings, ebit, market_cap, total_liabilities, revenue)):
+        return None
+    ta = float(total_assets)
+    x1 = float(working_capital) / ta
+    x2 = float(retained_earnings) / ta
+    x3 = float(ebit) / ta
+    x4 = (float(market_cap) / float(total_liabilities)) if float(total_liabilities) > 0 else 0.0
+    x5 = float(revenue) / ta
+    return round(1.2 * x1 + 1.4 * x2 + 3.3 * x3 + 0.6 * x4 + 1.0 * x5, 2)
+
+
 # --- Ceiling Price (Preço Teto) ---
 
 def compute_ceiling_price(

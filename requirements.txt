@@ -5,16 +5,14 @@ pydantic>=2.0
 
 # Data Providers
 yfinance==1.2.0
-edgartools>=5.59
-brfinance_v2>=0.1.0
 
 # Database & ORM
 peewee==4.0.2
-sqlalchemy>=2.1
 
-# Data Processing
+# Data Processing & Spreadsheets
 pandas==3.0.1
 numpy>=2.0
+openpyxl>=3.1
 
 # HTTP & Scraping
 requests==2.32.5

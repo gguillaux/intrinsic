@@ -8,11 +8,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from ..adapters.factories import DataProviderFactory, ValuationEngineFactory
-from ..core.entities import Stock
-from ..use_cases.diligence import CalculateZScoreUseCase, ROICCalculator
-
-# Legacy imports for frontend table views
 from ..services.data_service import (
     fetch_stock_metrics,
     fetch_reit_metrics,
