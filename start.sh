@@ -13,6 +13,12 @@ sleep 1
 
 # Ensure we are in the project root
 cd "$(dirname "$0")"
+if [ -f .env ]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+fi
 source venv/bin/activate
 
 HOST="${HOST:-127.0.0.1}"

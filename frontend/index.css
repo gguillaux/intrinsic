@@ -2231,3 +2231,60 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     font-size: 0.85rem;
     padding: 0;
 }
+
+.ai-chat-native-oauth-wrap {
+    margin-bottom: 0.6rem;
+}
+
+.ai-chat-oauth-note {
+    margin-top: 0.3rem;
+    font-size: 0.66rem;
+    color: var(--text-secondary);
+    line-height: 1.35;
+}
+
+.ai-chat-manual-details {
+    margin-bottom: 0.5rem;
+    border: 1px dashed var(--border);
+    padding: 0.35rem 0.5rem;
+    background: var(--bg-surface);
+}
+
+.ai-chat-manual-details summary {
+    cursor: pointer;
+    font-size: 0.7rem;
+    color: var(--text-secondary);
+    user-select: none;
+}
+
+.ai-chat-manual-details summary:hover {
+    color: var(--accent);
+}
+
+.chat-msg-assistant {
+    position: relative;
+}
+
+.chat-msg-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.4rem;
+    padding-top: 0.25rem;
+    border-top: 1px dashed rgba(255, 255, 255, 0.08);
+}
+
+.chat-copy-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-family: 'Fira Code', monospace;
+    font-size: 0.64rem;
+    padding: 0.12rem 0.42rem;
+    cursor: pointer;
+    transition: all 0.12s;
+}
+
+.chat-copy-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}

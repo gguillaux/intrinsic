@@ -1,11 +1,12 @@
 import datetime
 import hmac
+import json
 import logging
 import os
 import re
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import PlainTextResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..services.data_service import (
@@ -28,8 +29,12 @@ from ..services.proventos_service import get_proventos_calendar, get_us_dividend
 from ..services.sec_news_service import fetch_and_store_sec_news
 from ..services.valuation_service import evaluate_ticker, reset_valuation_cache
 from ..services.chat_service import (
+    MAX_CONTEXT_PAYLOAD_BYTES,
+    build_oauth_authorize_url,
+    complete_oauth_callback,
     exchange_openrouter_code,
     list_providers,
+    render_oauth_popup_html,
     resolve_api_key,
     stream_chat_completion,
     verify_provider_connection,
@@ -442,6 +447,46 @@ async def openrouter_exchange(req: OpenRouterExchangeRequest):
         raise HTTPException(status_code=502, detail=str(e))
 
 
+@router.get("/chat/oauth/{provider}/start")
+def oauth_start(
+    provider: str,
+    request: Request,
+    origin: str = Query(..., min_length=1, max_length=200),
+):
+    """Redirect a native browser popup to GitHub (Copilot) or Google (Gemini) OAuth."""
+    callback_url = str(request.url_for("oauth_callback", provider=provider))
+    try:
+        auth_url = build_oauth_authorize_url(provider, origin=origin, callback_url=callback_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    return RedirectResponse(auth_url, status_code=302)
+
+
+@router.get("/chat/oauth/{provider}/callback", name="oauth_callback")
+async def oauth_callback(
+    provider: str,
+    code: Optional[str] = None,
+    state: Optional[str] = None,
+    error: Optional[str] = None,
+):
+    """Handle OAuth redirect inside popup and post token safely back to opener."""
+    try:
+        origin, payload = await complete_oauth_callback(provider, code=code, state=state, error=error)
+    except ValueError as e:
+        return HTMLResponse(
+            f"<!DOCTYPE html><html><body style='background:#050505;color:#D94B2B;font-family:monospace;padding:2rem;'>"
+            f"<p>Authentication error: {e}</p></body></html>",
+            status_code=400,
+            headers={"Cache-Control": "no-store"},
+        )
+    return HTMLResponse(
+        render_oauth_popup_html(origin, payload),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @router.post("/chat")
 async def chat_stream(
     req: ChatRequest,
@@ -454,6 +499,11 @@ async def chat_stream(
         raise HTTPException(status_code=400, detail=str(e))
     except PermissionError as e:
         raise HTTPException(status_code=401, detail=str(e))
+
+    if req.context is not None:
+        raw_ctx = json.dumps(req.context, ensure_ascii=False).encode("utf-8")
+        if len(raw_ctx) > MAX_CONTEXT_PAYLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Chat context payload too large.")
 
     msg_dicts = [{"role": m.role, "content": m.content} for m in req.messages]
     return StreamingResponse(

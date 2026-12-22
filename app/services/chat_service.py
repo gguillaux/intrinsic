@@ -4,10 +4,14 @@ and zero-network SQLite enrichment for pinned tickers.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import secrets
+import time
 from typing import Any, AsyncIterator, Dict, List, Optional
+from urllib.parse import urlencode
 
 import httpx
 
@@ -102,7 +106,19 @@ LLM_PROVIDERS: Dict[str, Dict[str, Any]] = {
 }
 
 OPENROUTER_AUTH_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys"
+GITHUB_OAUTH_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
+GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_GEMINI_SCOPES = (
+    "https://www.googleapis.com/auth/generative-language.retriever "
+    "https://www.googleapis.com/auth/cloud-platform"
+)
+
+OAUTH_STATE_TTL_SECONDS = 300.0
+_OAUTH_STATES: Dict[str, Dict[str, Any]] = {}
 MAX_CONTEXT_CHARS = 24_000
+MAX_CONTEXT_PAYLOAD_BYTES = 200_000
 MAX_PINNED_TICKERS = 5
 MAX_VISIBLE_ROWS = 25
 
@@ -116,11 +132,32 @@ _COMPACT_METRIC_KEYS = (
 )
 
 
+def _oauth_metadata(provider_id: str) -> tuple[Optional[str], bool]:
+    if provider_id == "openrouter":
+        return "openrouter_pkce", True
+    if provider_id == "claude":
+        return "openrouter_claude", True
+    if provider_id == "copilot":
+        configured = bool(
+            os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip()
+            and os.getenv("GITHUB_OAUTH_CLIENT_SECRET", "").strip()
+        )
+        return "github_oauth", configured
+    if provider_id == "gemini":
+        configured = bool(
+            os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+            and os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+        )
+        return "google_oauth", configured
+    return None, False
+
+
 def list_providers() -> List[Dict[str, Any]]:
     """Return public metadata for supported LLM providers (no URLs or secrets)."""
     items: List[Dict[str, Any]] = []
     for cfg in LLM_PROVIDERS.values():
         env_var = cfg["env_var"]
+        oauth_mode, oauth_configured = _oauth_metadata(cfg["id"])
         items.append({
             "id": cfg["id"],
             "label": cfg["label"],
@@ -129,6 +166,8 @@ def list_providers() -> List[Dict[str, Any]]:
             "default_model": cfg["default_model"],
             "models": list(cfg["models"]),
             "env_configured": bool(env_var and os.getenv(env_var, "").strip()),
+            "oauth_mode": oauth_mode,
+            "oauth_configured": oauth_configured,
         })
     return items
 
@@ -503,6 +542,7 @@ async def verify_provider_connection(
     """Validate credentials with a minimal non-streaming request."""
     cfg = get_provider_config(provider_id)
     resolved_model = (model or "").strip() or cfg["default_model"]
+    verify_max_tokens = 64 if _is_reasoning_model(resolved_model) else 16
     _, url, headers, payload = _build_request_spec(
         provider_id=provider_id,
         model=resolved_model,
@@ -510,7 +550,7 @@ async def verify_provider_connection(
         system_prompt="Reply OK.",
         api_key=api_key,
         stream=False,
-        max_tokens=1,
+        max_tokens=verify_max_tokens,
     )
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
@@ -552,6 +592,198 @@ async def exchange_openrouter_code(code: str, code_verifier: str) -> str:
     return key
 
 
+def _allowed_oauth_origins() -> List[str]:
+    raw = os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000",
+    )
+    return [o.strip().rstrip("/") for o in raw.split(",") if o.strip()]
+
+
+def validate_oauth_origin(origin: str) -> str:
+    """Ensure the popup targetOrigin is in our explicit CORS allowlist."""
+    cleaned = (origin or "").strip().rstrip("/")
+    if not cleaned or cleaned not in _allowed_oauth_origins():
+        raise ValueError(f"Origin not allowed for OAuth popup: {origin!r}")
+    return cleaned
+
+
+def _normalize_oauth_provider(provider_id: str) -> str:
+    pid = (provider_id or "").strip().lower()
+    if pid in ("copilot", "github"):
+        return "copilot"
+    if pid in ("gemini", "google"):
+        return "gemini"
+    raise ValueError(f"Direct OAuth popup is not supported for provider: {provider_id!r}")
+
+
+def _prune_expired_oauth_states() -> None:
+    now = time.time()
+    expired = [
+        k for k, v in _OAUTH_STATES.items()
+        if (now - float(v.get("created_at", 0))) > OAUTH_STATE_TTL_SECONDS
+    ]
+    for k in expired:
+        _OAUTH_STATES.pop(k, None)
+
+
+def build_oauth_authorize_url(provider_id: str, origin: str, callback_url: str) -> str:
+    """Create a single-use OAuth state and return the provider's authorize URL."""
+    norm = _normalize_oauth_provider(provider_id)
+    valid_origin = validate_oauth_origin(origin)
+    _prune_expired_oauth_states()
+
+    if norm == "copilot":
+        client_id = os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip()
+        client_secret = os.getenv("GITHUB_OAUTH_CLIENT_SECRET", "").strip()
+        if not client_id or not client_secret:
+            raise RuntimeError(
+                "GitHub OAuth is not configured. Set GITHUB_OAUTH_CLIENT_ID and "
+                "GITHUB_OAUTH_CLIENT_SECRET in .env (see .env.example)."
+            )
+        state = secrets.token_urlsafe(32)
+        _OAUTH_STATES[state] = {
+            "provider": norm,
+            "origin": valid_origin,
+            "callback_url": callback_url,
+            "created_at": time.time(),
+        }
+        params = {
+            "client_id": client_id,
+            "redirect_uri": callback_url,
+            "scope": "read:user",
+            "state": state,
+        }
+        return f"{GITHUB_OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
+
+    client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+    if not client_id or not client_secret:
+        raise RuntimeError(
+            "Google OAuth is not configured. Set GOOGLE_OAUTH_CLIENT_ID and "
+            "GOOGLE_OAUTH_CLIENT_SECRET in .env (see .env.example)."
+        )
+    state = secrets.token_urlsafe(32)
+    _OAUTH_STATES[state] = {
+        "provider": norm,
+        "origin": valid_origin,
+        "callback_url": callback_url,
+        "created_at": time.time(),
+    }
+    params = {
+        "client_id": client_id,
+        "redirect_uri": callback_url,
+        "response_type": "code",
+        "scope": GOOGLE_GEMINI_SCOPES,
+        "access_type": "online",
+        "prompt": "consent",
+        "state": state,
+    }
+    return f"{GOOGLE_OAUTH_AUTHORIZE_URL}?{urlencode(params)}"
+
+
+async def complete_oauth_callback(
+    provider_id: str,
+    code: Optional[str],
+    state: Optional[str],
+    error: Optional[str],
+) -> tuple[str, Dict[str, Any]]:
+    """Validate single-use state and exchange OAuth code for an access token."""
+    norm = _normalize_oauth_provider(provider_id)
+    _prune_expired_oauth_states()
+    if not state or state not in _OAUTH_STATES:
+        raise ValueError("Invalid or expired OAuth state. Please try signing in again.")
+
+    saved = _OAUTH_STATES.pop(state)
+    if saved.get("provider") != norm:
+        raise ValueError("OAuth provider mismatch.")
+
+    origin = saved["origin"]
+    callback_url = saved["callback_url"]
+
+    if error or not code:
+        return origin, {
+            "type": "intrinsic-oauth-result",
+            "provider": norm,
+            "error": sanitize_error(error or "Authorization cancelled."),
+        }
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if norm == "copilot":
+                resp = await client.post(
+                    GITHUB_OAUTH_TOKEN_URL,
+                    headers={"Accept": "application/json"},
+                    data={
+                        "client_id": os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip(),
+                        "client_secret": os.getenv("GITHUB_OAUTH_CLIENT_SECRET", "").strip(),
+                        "code": code,
+                        "redirect_uri": callback_url,
+                    },
+                )
+            else:
+                resp = await client.post(
+                    GOOGLE_OAUTH_TOKEN_URL,
+                    data={
+                        "client_id": os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip(),
+                        "client_secret": os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip(),
+                        "code": code,
+                        "redirect_uri": callback_url,
+                        "grant_type": "authorization_code",
+                    },
+                )
+    except httpx.HTTPError as e:
+        return origin, {
+            "type": "intrinsic-oauth-result",
+            "provider": norm,
+            "error": sanitize_error(f"Token exchange failed: {e}"),
+        }
+
+    if resp.status_code >= 400:
+        return origin, {
+            "type": "intrinsic-oauth-result",
+            "provider": norm,
+            "error": sanitize_error(f"HTTP {resp.status_code}: {resp.text}"),
+        }
+
+    data = resp.json() if resp.content else {}
+    token = data.get("access_token") if isinstance(data, dict) else None
+    if not token or not isinstance(token, str):
+        err_msg = (
+            data.get("error_description") or data.get("error") or "No access token returned."
+            if isinstance(data, dict)
+            else "No access token returned."
+        )
+        return origin, {
+            "type": "intrinsic-oauth-result",
+            "provider": norm,
+            "error": sanitize_error(str(err_msg)),
+        }
+
+    return origin, {
+        "type": "intrinsic-oauth-result",
+        "provider": norm,
+        "key": token,
+    }
+
+
+def render_oauth_popup_html(origin: str, payload: Dict[str, Any]) -> str:
+    """Return a self-closing HTML page that posts OAuth result to the exact opener origin."""
+    payload_json = json.dumps(payload).replace("</", "<\\/")
+    origin_json = json.dumps(origin)
+    status_text = "Connected! Closing window..." if payload.get("key") else "Authentication finished. You can close this window."
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        "<title>Intrinsic Auth</title></head>"
+        "<body style='background:#050505;color:#45A5AE;font-family:monospace;padding:2rem;'>"
+        f"<p>{status_text}</p>"
+        "<script>"
+        f"try {{ if (window.opener) {{ window.opener.postMessage({payload_json}, {origin_json}); }} }} catch (e) {{}}"
+        "setTimeout(function(){ window.close(); }, 150);"
+        "</script></body></html>"
+    )
+
+
 async def stream_chat_completion(
     provider_id: str,
     model: Optional[str],
@@ -560,7 +792,7 @@ async def stream_chat_completion(
     api_key: str,
 ) -> AsyncIterator[str]:
     """Stream normalized SSE JSON frames from the selected LLM provider."""
-    system_prompt = build_system_prompt(context)
+    system_prompt = await asyncio.to_thread(build_system_prompt, context)
     protocol, url, headers, payload = _build_request_spec(
         provider_id=provider_id,
         model=model,

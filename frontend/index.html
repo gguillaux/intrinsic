@@ -278,17 +278,9 @@
             <div id="ai-chat-connect-panel" class="ai-chat-connect-panel" style="display: none;">
                 <div id="ai-chat-provider-tabs" class="ai-chat-provider-tabs"></div>
 
-                <div id="ai-chat-oauth-wrap" style="display: none; margin-bottom: 0.55rem;">
-                    <button type="button" id="ai-chat-openrouter-oauth-btn" class="btn btn-primary ai-chat-oauth-btn">🔐 Sign in with OpenRouter (OAuth)</button>
-                </div>
-
-                <div id="ai-chat-key-wrap" class="ai-chat-field">
-                    <div class="ai-chat-field-row">
-                        <label for="ai-chat-key-input">API Key</label>
-                        <a id="ai-chat-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-chat-key-link">Get key ↗</a>
-                    </div>
-                    <input type="password" id="ai-chat-key-input" autocomplete="off" placeholder="Paste your API key...">
-                    <div id="ai-chat-env-hint" class="ai-chat-env-hint" style="display: none;">✓ Server env key detected (optional to override)</div>
+                <div id="ai-chat-native-oauth-wrap" class="ai-chat-native-oauth-wrap" style="display: none;">
+                    <button type="button" id="ai-chat-native-oauth-btn" class="btn btn-primary ai-chat-oauth-btn">🔐 Sign in</button>
+                    <div id="ai-chat-oauth-note" class="ai-chat-oauth-note"></div>
                 </div>
 
                 <div class="ai-chat-field">
@@ -297,12 +289,24 @@
                     <datalist id="ai-chat-model-list"></datalist>
                 </div>
 
+                <details id="ai-chat-manual-key-details" class="ai-chat-manual-details">
+                    <summary>Or paste API key manually</summary>
+                    <div id="ai-chat-key-wrap" class="ai-chat-field" style="margin-top: 0.45rem;">
+                        <div class="ai-chat-field-row">
+                            <label for="ai-chat-key-input">API Key</label>
+                            <a id="ai-chat-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-chat-key-link">Get key ↗</a>
+                        </div>
+                        <input type="password" id="ai-chat-key-input" autocomplete="off" placeholder="Paste your API key...">
+                        <div id="ai-chat-env-hint" class="ai-chat-env-hint" style="display: none;">✓ Server env key detected (optional to override)</div>
+                    </div>
+                </details>
+
                 <div class="ai-chat-connect-actions">
                     <button type="button" id="ai-chat-save-btn" class="btn btn-primary">Test &amp; Connect</button>
                     <button type="button" id="ai-chat-disconnect-btn" class="btn">Disconnect</button>
                 </div>
                 <div id="ai-chat-connect-feedback" class="ai-chat-connect-feedback"></div>
-                <div class="ai-chat-privacy-note">Keys stay in your browser localStorage (or server .env) and are never stored in the database.</div>
+                <div class="ai-chat-privacy-note">Tokens stay in your browser localStorage (or server .env) and are never stored in the database.</div>
             </div>
 
             <div id="ai-chat-context-bar" class="ai-chat-context-bar">

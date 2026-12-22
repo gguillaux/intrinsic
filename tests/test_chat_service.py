@@ -186,6 +186,7 @@ class _FakePostResponse:
         self.status_code = status_code
         self._json_data = json_data or {}
         self.text = text
+        self.content = b"1" if (json_data is not None or text) else b""
 
     def json(self):
         return self._json_data
@@ -206,7 +207,7 @@ def _make_fake_async_client(stream_resp=None, post_resp=None):
         async def stream(self, method, url, headers=None, json=None):
             yield stream_resp
 
-        async def post(self, url, headers=None, json=None):
+        async def post(self, url, headers=None, json=None, data=None):
             return post_resp
 
     return _FakeAsyncClient
@@ -370,3 +371,133 @@ class TestChatEndpoints:
             )
         assert resp.status_code == 200
         assert resp.json() == {"key": "sk-or-oauth-key"}
+
+    def test_verify_uses_safe_token_budgets_for_standard_and_reasoning_models(self):
+        captured = []
+
+        class _CapturingClient:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                captured.append(json)
+                return _FakePostResponse(200, {"id": "ok"})
+
+        with patch("app.services.chat_service.httpx.AsyncClient", _CapturingClient):
+            r1 = client.post(
+                "/api/chat/verify",
+                headers={"X-LLM-Key": "sk-1"},
+                json={"provider": "gemini", "model": "gemini-2.5-flash"},
+            )
+            r2 = client.post(
+                "/api/chat/verify",
+                headers={"X-LLM-Key": "sk-2"},
+                json={"provider": "copilot", "model": "o3-mini"},
+            )
+        assert r1.status_code == 200 and r2.status_code == 200
+        assert captured[0]["max_tokens"] == 16
+        assert captured[1]["max_completion_tokens"] == 64
+
+    def test_chat_rejects_oversized_context_with_413(self):
+        resp = client.post(
+            "/api/chat",
+            headers={"X-LLM-Key": "sk-test"},
+            json={
+                "provider": "gemini",
+                "messages": [{"role": "user", "content": "hi"}],
+                "context": {"blob": "x" * 210_000},
+            },
+        )
+        assert resp.status_code == 413
+
+    def test_chat_sse_bypasses_gzip_middleware(self):
+        fake_stream = _FakeStreamResponse(
+            200,
+            [f'data: {{"choices":[{{"delta":{{"content":"{"A" * 1500}"}}}}]}}', "data: [DONE]"],
+        )
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(stream_resp=fake_stream),
+        ):
+            resp = client.post(
+                "/api/chat",
+                headers={"X-LLM-Key": "sk-test", "Accept-Encoding": "gzip"},
+                json={"provider": "gemini", "messages": [{"role": "user", "content": "hi"}]},
+            )
+        assert resp.status_code == 200
+        assert resp.headers.get("content-encoding") != "gzip"
+
+
+class TestNativeOAuthPopups:
+    def test_oauth_start_unconfigured_and_bad_origin(self, monkeypatch):
+        monkeypatch.delenv("GITHUB_OAUTH_CLIENT_ID", raising=False)
+        monkeypatch.delenv("GITHUB_OAUTH_CLIENT_SECRET", raising=False)
+        r_unconf = client.get(
+            "/api/chat/oauth/copilot/start?origin=http://localhost:3000",
+            follow_redirects=False,
+        )
+        assert r_unconf.status_code == 501
+
+        r_bad_origin = client.get(
+            "/api/chat/oauth/copilot/start?origin=https://evil.example",
+            follow_redirects=False,
+        )
+        assert r_bad_origin.status_code == 400
+
+    def test_github_and_google_oauth_popup_roundtrip(self, monkeypatch):
+        from urllib.parse import parse_qs, urlparse
+
+        monkeypatch.setenv("GITHUB_OAUTH_CLIENT_ID", "gh-id")
+        monkeypatch.setenv("GITHUB_OAUTH_CLIENT_SECRET", "gh-secret")
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "gg-id")
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "gg-secret")
+
+        # 1. GitHub (Copilot) start -> callback
+        r_gh = client.get(
+            "/api/chat/oauth/copilot/start?origin=http://localhost:3000",
+            follow_redirects=False,
+        )
+        assert r_gh.status_code == 302
+        loc_gh = r_gh.headers["location"]
+        assert loc_gh.startswith("https://github.com/login/oauth/authorize?")
+        gh_state = parse_qs(urlparse(loc_gh).query)["state"][0]
+
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(post_resp=_FakePostResponse(200, {"access_token": "gho_test_token"})),
+        ):
+            cb_gh = client.get(f"/api/chat/oauth/copilot/callback?code=c1&state={gh_state}")
+        assert cb_gh.status_code == 200
+        assert cb_gh.headers.get("cache-control") == "no-store"
+        assert "gho_test_token" in cb_gh.text
+        assert '"http://localhost:3000"' in cb_gh.text
+        assert 'postMessage' in cb_gh.text
+
+        # Replaying same state must fail
+        cb_replay = client.get(f"/api/chat/oauth/copilot/callback?code=c1&state={gh_state}")
+        assert cb_replay.status_code == 400
+
+        # 2. Google (Gemini) start -> callback
+        r_gg = client.get(
+            "/api/chat/oauth/gemini/start?origin=http://localhost:3000",
+            follow_redirects=False,
+        )
+        assert r_gg.status_code == 302
+        loc_gg = r_gg.headers["location"]
+        assert loc_gg.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
+        gg_state = parse_qs(urlparse(loc_gg).query)["state"][0]
+
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(post_resp=_FakePostResponse(200, {"access_token": "ya29_test_token"})),
+        ):
+            cb_gg = client.get(f"/api/chat/oauth/gemini/callback?code=c2&state={gg_state}")
+        assert cb_gg.status_code == 200
+        assert "ya29_test_token" in cb_gg.text
+        assert '"http://localhost:3000"' in cb_gg.text

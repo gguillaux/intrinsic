@@ -1,16 +1,19 @@
 /**
  * Embedded Right-Side AI Analyst Chat Drawer.
- * Supports Gemini, Claude, Grok, Copilot (GitHub Models), OpenRouter (OAuth PKCE + key),
- * OpenAI, and local Ollama via the SSRF-safe FastAPI SSE proxy (/api/chat).
+ * Supports popup-first native OAuth login (OpenRouter PKCE, GitHub/Copilot, Google/Gemini,
+ * Claude via OpenRouter) plus manual API keys & local Ollama via the SSRF-safe SSE proxy.
  */
 import { API_BASE, TAB_CONFIG, callbacks, dom, state } from './state.js';
 import { escapeHTML } from './utils.js';
 
 const STORAGE_KEYS_KEY = 'intrinsic_llm_keys';
 const STORAGE_CONFIG_KEY = 'intrinsic_llm_config';
+const SESSION_HISTORY_KEY = 'intrinsic_chat_history';
 const PKCE_VERIFIER_SESSION_KEY = 'openrouter_pkce_verifier';
+const PKCE_TARGET_MODEL_KEY = 'openrouter_target_model';
 const MAX_PINNED = 5;
 const MAX_VISIBLE_ROWS = 25;
+const MAX_HISTORY_MESSAGES = 20;
 
 const FALLBACK_PROVIDERS = [
     {
@@ -21,6 +24,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'gemini-2.5-flash',
         models: ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemini-2.0-flash'],
         env_configured: false,
+        oauth_mode: 'google_oauth',
+        oauth_configured: false,
     },
     {
         id: 'claude',
@@ -30,6 +35,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'claude-sonnet-4-20250514',
         models: ['claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest', 'claude-3-5-haiku-latest'],
         env_configured: false,
+        oauth_mode: 'openrouter_claude',
+        oauth_configured: true,
     },
     {
         id: 'grok',
@@ -39,6 +46,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'grok-3',
         models: ['grok-3', 'grok-3-mini', 'grok-4'],
         env_configured: false,
+        oauth_mode: null,
+        oauth_configured: false,
     },
     {
         id: 'copilot',
@@ -48,6 +57,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'gpt-4o',
         models: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
         env_configured: false,
+        oauth_mode: 'github_oauth',
+        oauth_configured: false,
     },
     {
         id: 'openrouter',
@@ -57,6 +68,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'google/gemini-2.5-flash',
         models: ['google/gemini-2.5-flash', 'anthropic/claude-sonnet-4', 'x-ai/grok-3', 'openai/gpt-4o'],
         env_configured: false,
+        oauth_mode: 'openrouter_pkce',
+        oauth_configured: true,
     },
     {
         id: 'openai',
@@ -66,6 +79,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'gpt-4o-mini',
         models: ['gpt-4o-mini', 'gpt-4o', 'o3-mini'],
         env_configured: false,
+        oauth_mode: null,
+        oauth_configured: false,
     },
     {
         id: 'ollama',
@@ -75,6 +90,8 @@ const FALLBACK_PROVIDERS = [
         default_model: 'llama3.1',
         models: ['llama3.1', 'qwen2.5', 'mistral'],
         env_configured: false,
+        oauth_mode: null,
+        oauth_configured: false,
     },
 ];
 
@@ -121,7 +138,12 @@ const QUICK_PROMPTS = {
 
 let providers = [...FALLBACK_PROVIDERS];
 let savedKeys = {};
-let llmConfig = { provider: 'gemini', model: 'gemini-2.5-flash', verifiedProviders: {} };
+let llmConfig = {
+    provider: 'gemini',
+    model: 'gemini-2.5-flash',
+    modelsByProvider: {},
+    verifiedProviders: {},
+};
 let messages = [];
 let streamAbortController = null;
 let connectPanelOpen = false;
@@ -140,10 +162,17 @@ function loadStorage() {
         llmConfig = {
             provider: cfg.provider || 'gemini',
             model: cfg.model || '',
+            modelsByProvider: (cfg.modelsByProvider && typeof cfg.modelsByProvider === 'object') ? cfg.modelsByProvider : {},
             verifiedProviders: cfg.verifiedProviders || {},
         };
     } catch {
-        llmConfig = { provider: 'gemini', model: 'gemini-2.5-flash', verifiedProviders: {} };
+        llmConfig = { provider: 'gemini', model: 'gemini-2.5-flash', modelsByProvider: {}, verifiedProviders: {} };
+    }
+    try {
+        const hist = JSON.parse(sessionStorage.getItem(SESSION_HISTORY_KEY) || '[]');
+        messages = Array.isArray(hist) ? hist.slice(-MAX_HISTORY_MESSAGES) : [];
+    } catch {
+        messages = [];
     }
 }
 
@@ -152,8 +181,20 @@ function saveStorage() {
     localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(llmConfig));
 }
 
+function saveSessionHistory() {
+    try {
+        sessionStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(messages.slice(-MAX_HISTORY_MESSAGES)));
+    } catch { /* ignore storage quota errors */ }
+}
+
 function getProviderMeta(id) {
     return providers.find(p => p.id === id) || providers[0];
+}
+
+function getModelForProvider(id) {
+    const p = getProviderMeta(id);
+    const saved = llmConfig.modelsByProvider && llmConfig.modelsByProvider[id];
+    return (saved && saved.trim()) || (p ? p.default_model : '');
 }
 
 function isProviderConnected(id) {
@@ -193,8 +234,7 @@ function renderProviderTabs() {
     els.providerTabs.querySelectorAll('.ai-chat-provider-pill').forEach(btn => {
         btn.addEventListener('click', () => {
             llmConfig.provider = btn.dataset.provider;
-            const p = getProviderMeta(llmConfig.provider);
-            llmConfig.model = p.default_model;
+            llmConfig.model = getModelForProvider(llmConfig.provider);
             saveStorage();
             setConnectFeedback('');
             syncConnectPanelFields();
@@ -207,12 +247,46 @@ function renderProviderTabs() {
 function syncConnectPanelFields() {
     const p = getProviderMeta(llmConfig.provider);
     if (!p) return;
-    if (els.oauthWrap) {
-        els.oauthWrap.style.display = p.auth_type === 'oauth_or_key' ? 'block' : 'none';
+
+    // Native popup login button per provider
+    if (els.nativeOauthWrap && els.nativeOauthBtn && els.oauthNote) {
+        if (p.oauth_mode === 'openrouter_pkce') {
+            els.nativeOauthWrap.style.display = 'block';
+            els.nativeOauthBtn.textContent = '🔐 Sign in with OpenRouter (Popup)';
+            els.oauthNote.textContent = 'Zero setup — unlocks Gemini, Claude, Grok & GPT in one sign-in.';
+        } else if (p.oauth_mode === 'openrouter_claude') {
+            els.nativeOauthWrap.style.display = 'block';
+            els.nativeOauthBtn.textContent = '🔐 Sign in to Claude via OpenRouter';
+            els.oauthNote.textContent = 'Anthropic has no direct 3rd-party OAuth; this opens a native popup for Claude Sonnet via OpenRouter.';
+        } else if (p.oauth_mode === 'github_oauth') {
+            els.nativeOauthWrap.style.display = 'block';
+            els.nativeOauthBtn.textContent = '🐙 Sign in with GitHub (Copilot)';
+            els.oauthNote.textContent = p.oauth_configured
+                ? 'Opens GitHub OAuth popup for GitHub Models.'
+                : 'Add GITHUB_OAUTH_CLIENT_ID & SECRET in .env to enable popup login, or paste a GitHub PAT below.';
+        } else if (p.oauth_mode === 'google_oauth') {
+            els.nativeOauthWrap.style.display = 'block';
+            els.nativeOauthBtn.textContent = '🔵 Sign in with Google (Gemini)';
+            els.oauthNote.textContent = p.oauth_configured
+                ? 'Opens Google OAuth popup for Gemini API.'
+                : 'Add GOOGLE_OAUTH_CLIENT_ID & SECRET in .env to enable popup login, or paste an AI Studio key below.';
+        } else {
+            els.nativeOauthWrap.style.display = 'none';
+            els.oauthNote.textContent = '';
+        }
     }
-    if (els.keyWrap) {
-        els.keyWrap.style.display = p.auth_type === 'none' ? 'none' : 'flex';
+
+    // Manual API key accordion
+    if (els.manualDetails) {
+        if (p.auth_type === 'none') {
+            els.manualDetails.style.display = 'none';
+        } else {
+            els.manualDetails.style.display = 'block';
+            // Open automatically for key-only providers or unconfigured OAuth providers
+            els.manualDetails.open = !p.oauth_mode || (!p.oauth_configured && !savedKeys[p.id]);
+        }
     }
+
     if (els.keyInput) {
         els.keyInput.value = savedKeys[p.id] || '';
         els.keyInput.placeholder = p.id === 'copilot'
@@ -232,7 +306,7 @@ function syncConnectPanelFields() {
             .join('');
     }
     if (els.modelInput) {
-        els.modelInput.value = llmConfig.model || p.default_model || '';
+        els.modelInput.value = getModelForProvider(p.id);
     }
 }
 
@@ -259,7 +333,15 @@ function setDrawerOpen(open) {
     }
 }
 
-// --- OpenRouter OAuth PKCE ---
+// --- Native Popup OAuth Flows ---
+
+function openCenteredPopup(url, name) {
+    const w = 540;
+    const h = 680;
+    const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+    const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - h) / 2));
+    return window.open(url, name, `width=${w},height=${h},left=${left},top=${top},resizable=yes,scrollbars=yes`);
+}
 
 function base64UrlEncode(bytes) {
     let str = '';
@@ -269,38 +351,54 @@ function base64UrlEncode(bytes) {
     return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-async function startOpenRouterOAuth() {
+async function startOpenRouterOAuth(targetModel = null) {
     if (!window.crypto || !window.crypto.subtle) {
-        setConnectFeedback('OAuth PKCE requires HTTPS or localhost. Paste an OpenRouter API key instead.', 'err');
+        setConnectFeedback('OAuth PKCE requires HTTPS or localhost. Paste an OpenRouter API key below.', 'err');
+        if (els.manualDetails) els.manualDetails.open = true;
         return;
     }
     const randomBytes = new Uint8Array(48);
     window.crypto.getRandomValues(randomBytes);
     const verifier = base64UrlEncode(randomBytes);
     sessionStorage.setItem(PKCE_VERIFIER_SESSION_KEY, verifier);
+    if (targetModel) {
+        sessionStorage.setItem(PKCE_TARGET_MODEL_KEY, targetModel);
+    } else {
+        sessionStorage.removeItem(PKCE_TARGET_MODEL_KEY);
+    }
 
     const encoded = new TextEncoder().encode(verifier);
     const digest = await window.crypto.subtle.digest('SHA-256', encoded);
     const challenge = base64UrlEncode(new Uint8Array(digest));
-    const callbackUrl = `${window.location.origin}${window.location.pathname}`;
-    const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
-    window.location.href = authUrl;
+    const baseCallback = `${window.location.origin}${window.location.pathname}`;
+    const popupCallback = `${baseCallback}?openrouter_popup=1`;
+    const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(popupCallback)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+
+    const popup = openCenteredPopup(authUrl, 'intrinsic_openrouter_oauth');
+    if (popup) {
+        setConnectFeedback('Waiting for OpenRouter sign-in in popup window...', '');
+    } else {
+        // Popup blocked — fallback to full-page redirect
+        const redirectUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(baseCallback)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+        window.location.href = redirectUrl;
+    }
 }
 
-async function maybeCompleteOpenRouterOAuth() {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
+async function finishOpenRouterCodeExchange(code) {
     const verifier = sessionStorage.getItem(PKCE_VERIFIER_SESSION_KEY);
+    const targetModel = sessionStorage.getItem(PKCE_TARGET_MODEL_KEY);
+    sessionStorage.removeItem(PKCE_VERIFIER_SESSION_KEY);
+    sessionStorage.removeItem(PKCE_TARGET_MODEL_KEY);
     if (!code || !verifier) return;
 
-    sessionStorage.removeItem(PKCE_VERIFIER_SESSION_KEY);
-    window.history.replaceState({}, '', window.location.pathname);
     setDrawerOpen(true);
     setConnectPanelVisible(true);
     llmConfig.provider = 'openrouter';
     const p = getProviderMeta('openrouter');
-    if (!llmConfig.model) llmConfig.model = p.default_model;
-    setConnectFeedback('Completing OpenRouter OAuth login...', '');
+    const chosenModel = targetModel || getModelForProvider('openrouter') || p.default_model;
+    llmConfig.model = chosenModel;
+    llmConfig.modelsByProvider.openrouter = chosenModel;
+    setConnectFeedback('Completing OpenRouter sign-in...', '');
 
     try {
         const resp = await fetch(`${API_BASE}/chat/openrouter/exchange`, {
@@ -318,10 +416,76 @@ async function maybeCompleteOpenRouterOAuth() {
         renderProviderTabs();
         syncConnectPanelFields();
         updateStatusBadge();
-        setConnectFeedback('Connected via OpenRouter OAuth ✓', 'ok');
+        setConnectFeedback(`Connected via OpenRouter (${chosenModel}) ✓`, 'ok');
     } catch (err) {
         setConnectFeedback(`OAuth exchange failed: ${err.message}`, 'err');
     }
+}
+
+function handleNativeOAuthClick() {
+    const p = getProviderMeta(llmConfig.provider);
+    if (!p) return;
+
+    if (p.oauth_mode === 'openrouter_pkce') {
+        startOpenRouterOAuth();
+        return;
+    }
+    if (p.oauth_mode === 'openrouter_claude') {
+        startOpenRouterOAuth('anthropic/claude-sonnet-4');
+        return;
+    }
+    if (p.oauth_mode === 'github_oauth' || p.oauth_mode === 'google_oauth') {
+        if (!p.oauth_configured) {
+            const envHint = p.id === 'copilot'
+                ? 'GITHUB_OAUTH_CLIENT_ID & GITHUB_OAUTH_CLIENT_SECRET'
+                : 'GOOGLE_OAUTH_CLIENT_ID & GOOGLE_OAUTH_CLIENT_SECRET';
+            setConnectFeedback(`Set ${envHint} in .env (see .env.example) to enable popup login, or paste a key below.`, 'err');
+            if (els.manualDetails) els.manualDetails.open = true;
+            return;
+        }
+        const startUrl = `${API_BASE}/chat/oauth/${encodeURIComponent(p.id)}/start?origin=${encodeURIComponent(window.location.origin)}`;
+        const popup = openCenteredPopup(startUrl, `intrinsic_${p.id}_oauth`);
+        if (popup) {
+            setConnectFeedback(`Waiting for ${p.label} sign-in in popup window...`, '');
+        } else {
+            setConnectFeedback('Popup was blocked by your browser. Please allow popups for localhost.', 'err');
+        }
+    }
+}
+
+function setupOAuthMessageListener() {
+    const apiOrigin = new URL(API_BASE, window.location.origin).origin;
+    const allowedOrigins = new Set([window.location.origin, apiOrigin]);
+
+    window.addEventListener('message', (event) => {
+        if (!allowedOrigins.has(event.origin)) return;
+        const msg = event.data;
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'intrinsic-openrouter-code' && msg.code) {
+            finishOpenRouterCodeExchange(msg.code);
+            return;
+        }
+
+        if (msg.type === 'intrinsic-oauth-result' && msg.provider) {
+            if (msg.error) {
+                setConnectFeedback(`Sign-in failed: ${msg.error}`, 'err');
+                return;
+            }
+            if (msg.key) {
+                const pid = String(msg.provider);
+                savedKeys[pid] = msg.key;
+                llmConfig.provider = pid;
+                llmConfig.model = getModelForProvider(pid);
+                llmConfig.verifiedProviders[pid] = true;
+                saveStorage();
+                renderProviderTabs();
+                syncConnectPanelFields();
+                updateStatusBadge();
+                setConnectFeedback(`Connected to ${getProviderMeta(pid).label} via OAuth ✓`, 'ok');
+            }
+        }
+    });
 }
 
 // --- Context Builder ---
@@ -463,7 +627,6 @@ function formatInlineMarkdown(escaped) {
 
 function renderSafeMarkdown(rawText) {
     const escaped = escapeHTML(String(rawText || ''));
-    // Extract fenced code blocks first
     const codeBlocks = [];
     const withPlaceholders = escaped.replace(/```([a-zA-Z0-9_-]*)\n?([\s\S]*?)```/g, (_m, _lang, code) => {
         const idx = codeBlocks.length;
@@ -478,7 +641,6 @@ function renderSafeMarkdown(rawText) {
     while (i < lines.length) {
         const line = lines[i];
 
-        // Code block placeholder
         const cbMatch = line.match(/^\u0000CODE(\d+)\u0000$/);
         if (cbMatch) {
             out.push(codeBlocks[Number(cbMatch[1])]);
@@ -486,7 +648,6 @@ function renderSafeMarkdown(rawText) {
             continue;
         }
 
-        // Markdown table
         if (
             line.includes('|') &&
             i + 1 < lines.length &&
@@ -506,7 +667,6 @@ function renderSafeMarkdown(rawText) {
             continue;
         }
 
-        // Heading
         const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
         if (hMatch) {
             const lvl = hMatch[1].length;
@@ -515,7 +675,6 @@ function renderSafeMarkdown(rawText) {
             continue;
         }
 
-        // Unordered list
         if (/^\s*[-*•]\s+/.test(line)) {
             const items = [];
             while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) {
@@ -526,7 +685,6 @@ function renderSafeMarkdown(rawText) {
             continue;
         }
 
-        // Ordered list
         if (/^\s*\d+\.\s+/.test(line)) {
             const items = [];
             while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -551,6 +709,35 @@ function renderSafeMarkdown(rawText) {
 
 // --- Message Feed & Streaming ---
 
+function isNearBottom(container) {
+    if (!container) return true;
+    return (container.scrollHeight - container.scrollTop - container.clientHeight) < 60;
+}
+
+function attachCopyToolbar(bubbleEl, rawMarkdown) {
+    if (!bubbleEl || !rawMarkdown) return;
+    const existing = bubbleEl.querySelector('.chat-msg-toolbar');
+    if (existing) existing.remove();
+
+    const bar = document.createElement('div');
+    bar.className = 'chat-msg-toolbar';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chat-copy-btn';
+    btn.textContent = 'Copy';
+    btn.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(rawMarkdown);
+            btn.textContent = 'Copied ✓';
+            setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+        } catch {
+            btn.textContent = 'Copy failed';
+        }
+    });
+    bar.appendChild(btn);
+    bubbleEl.appendChild(bar);
+}
+
 function renderWelcomeMessage() {
     if (!els.messages) return;
     const prompts = QUICK_PROMPTS[state.currentTab] || QUICK_PROMPTS['br-stocks'];
@@ -573,9 +760,8 @@ function renderWelcomeMessage() {
     });
 }
 
-function appendMessageElement(role, content = '', extraClass = '') {
+function appendMessageElement(role, content = '', extraClass = '', withCopy = false) {
     if (!els.messages) return null;
-    // Remove welcome box when conversation starts
     const welcome = els.messages.querySelector('.ai-chat-welcome');
     if (welcome) welcome.remove();
 
@@ -585,10 +771,23 @@ function appendMessageElement(role, content = '', extraClass = '') {
         div.textContent = content;
     } else {
         div.innerHTML = renderSafeMarkdown(content);
+        if (withCopy && content) attachCopyToolbar(div, content);
     }
     els.messages.appendChild(div);
     els.messages.scrollTop = els.messages.scrollHeight;
     return div;
+}
+
+function restoreConversationUI() {
+    if (!els.messages) return;
+    if (!messages.length) {
+        renderWelcomeMessage();
+        return;
+    }
+    els.messages.innerHTML = '';
+    messages.forEach(m => {
+        appendMessageElement(m.role, m.content, '', m.role === 'assistant');
+    });
 }
 
 function setStreamingUI(active) {
@@ -609,10 +808,28 @@ async function sendMessage() {
 
     els.input.value = '';
     messages.push({ role: 'user', content: text });
+    saveSessionHistory();
     appendMessageElement('user', text);
 
     const assistantEl = appendMessageElement('assistant', '', 'chat-stream-cursor');
     let assistantText = '';
+    let renderScheduled = false;
+
+    const flushRender = () => {
+        renderScheduled = false;
+        if (!assistantEl) return;
+        const stickBottom = isNearBottom(els.messages);
+        assistantEl.innerHTML = renderSafeMarkdown(assistantText);
+        if (stickBottom && els.messages) {
+            els.messages.scrollTop = els.messages.scrollHeight;
+        }
+    };
+
+    const scheduleRender = () => {
+        if (renderScheduled) return;
+        renderScheduled = true;
+        requestAnimationFrame(flushRender);
+    };
 
     streamAbortController = new AbortController();
     setStreamingUI(true);
@@ -627,8 +844,8 @@ async function sendMessage() {
             headers,
             body: JSON.stringify({
                 provider: llmConfig.provider,
-                model: llmConfig.model || getProviderMeta(llmConfig.provider).default_model,
-                messages: messages.slice(-20),
+                model: getModelForProvider(llmConfig.provider),
+                messages: messages.slice(-MAX_HISTORY_MESSAGES),
                 context: buildChatContext(),
             }),
             signal: streamAbortController.signal,
@@ -672,32 +889,37 @@ async function sendMessage() {
                     }
                     if (evt.delta) {
                         assistantText += evt.delta;
-                        if (assistantEl) {
-                            assistantEl.innerHTML = renderSafeMarkdown(assistantText);
-                            els.messages.scrollTop = els.messages.scrollHeight;
-                        }
+                        scheduleRender();
                     }
                 }
             }
         }
 
         if (assistantText) {
+            flushRender();
+            attachCopyToolbar(assistantEl, assistantText);
             messages.push({ role: 'assistant', content: assistantText });
+            saveSessionHistory();
         } else if (assistantEl) {
             assistantEl.innerHTML = '<p><em>(Empty response from provider)</em></p>';
         }
     } catch (err) {
         if (err.name === 'AbortError') {
             if (assistantText) {
+                flushRender();
+                attachCopyToolbar(assistantEl, assistantText);
                 messages.push({ role: 'assistant', content: assistantText });
+                saveSessionHistory();
             } else if (assistantEl) {
                 assistantEl.innerHTML = '<p><em>Stopped.</em></p>';
             }
         } else if (assistantEl) {
             assistantEl.classList.add('chat-msg-error');
             assistantEl.textContent = `Error: ${err.message}`;
-            // Remove failed user prompt so retry stays clean if nothing streamed
-            if (!assistantText) messages.pop();
+            if (!assistantText) {
+                messages.pop();
+                saveSessionHistory();
+            }
         }
     } finally {
         if (assistantEl) assistantEl.classList.remove('chat-stream-cursor');
@@ -713,7 +935,7 @@ async function handleTestAndConnect() {
     const modelVal = (els.modelInput ? els.modelInput.value.trim() : '') || p.default_model;
 
     if (p.auth_type !== 'none' && !keyVal && !p.env_configured) {
-        setConnectFeedback(`Enter an API key for ${p.label} first.`, 'err');
+        setConnectFeedback(`Enter an API key or use native sign-in for ${p.label} first.`, 'err');
         return;
     }
 
@@ -731,12 +953,14 @@ async function handleTestAndConnect() {
         if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`);
 
         if (keyVal) savedKeys[p.id] = keyVal;
-        llmConfig.model = data.model || modelVal;
+        const resolvedModel = data.model || modelVal;
+        llmConfig.model = resolvedModel;
+        llmConfig.modelsByProvider[p.id] = resolvedModel;
         llmConfig.verifiedProviders[p.id] = true;
         saveStorage();
         renderProviderTabs();
         updateStatusBadge();
-        setConnectFeedback(`Connected to ${p.label} (${llmConfig.model}) ✓`, 'ok');
+        setConnectFeedback(`Connected to ${p.label} (${resolvedModel}) ✓`, 'ok');
     } catch (err) {
         setConnectFeedback(`Failed: ${err.message}`, 'err');
     }
@@ -754,6 +978,17 @@ function handleDisconnect() {
 }
 
 export async function initChatDrawer() {
+    // If this window IS the OpenRouter OAuth popup callback, hand code to opener and close immediately
+    const urlParams = new URLSearchParams(window.location.search);
+    if (window.opener && urlParams.get('openrouter_popup') === '1' && urlParams.get('code')) {
+        window.opener.postMessage(
+            { type: 'intrinsic-openrouter-code', code: urlParams.get('code') },
+            window.location.origin,
+        );
+        window.close();
+        return;
+    }
+
     els = {
         status: document.getElementById('ai-chat-status'),
         connectBtn: document.getElementById('ai-chat-connect-btn'),
@@ -761,8 +996,10 @@ export async function initChatDrawer() {
         closeBtn: document.getElementById('ai-chat-close-btn'),
         connectPanel: document.getElementById('ai-chat-connect-panel'),
         providerTabs: document.getElementById('ai-chat-provider-tabs'),
-        oauthWrap: document.getElementById('ai-chat-oauth-wrap'),
-        oauthBtn: document.getElementById('ai-chat-openrouter-oauth-btn'),
+        nativeOauthWrap: document.getElementById('ai-chat-native-oauth-wrap'),
+        nativeOauthBtn: document.getElementById('ai-chat-native-oauth-btn'),
+        oauthNote: document.getElementById('ai-chat-oauth-note'),
+        manualDetails: document.getElementById('ai-chat-manual-key-details'),
         keyWrap: document.getElementById('ai-chat-key-wrap'),
         keyInput: document.getElementById('ai-chat-key-input'),
         keyLink: document.getElementById('ai-chat-key-link'),
@@ -783,12 +1020,11 @@ export async function initChatDrawer() {
     };
 
     loadStorage();
+    setupOAuthMessageListener();
 
-    // Register cross-module callbacks
     callbacks.openChatWithTicker = openChatWithTicker;
     callbacks.notifyChatContextChanged = updateContextBar;
 
-    // Fetch live provider metadata (env_configured flags, latest preset models)
     try {
         const resp = await fetch(`${API_BASE}/chat/providers`);
         if (resp.ok) {
@@ -802,16 +1038,16 @@ export async function initChatDrawer() {
     if (!providers.some(p => p.id === llmConfig.provider)) {
         llmConfig.provider = providers[0].id;
     }
-    if (!llmConfig.model) {
-        llmConfig.model = getProviderMeta(llmConfig.provider).default_model;
+    if (!llmConfig.modelsByProvider[llmConfig.provider]) {
+        llmConfig.modelsByProvider[llmConfig.provider] = llmConfig.model || getProviderMeta(llmConfig.provider).default_model;
     }
+    llmConfig.model = getModelForProvider(llmConfig.provider);
 
     renderProviderTabs();
     syncConnectPanelFields();
     updateStatusBadge();
-    renderWelcomeMessage();
+    restoreConversationUI();
 
-    // Bind events
     if (dom.aiChatToggleBtn) {
         dom.aiChatToggleBtn.addEventListener('click', () => setDrawerOpen(!state.chatOpen));
     }
@@ -825,11 +1061,20 @@ export async function initChatDrawer() {
         els.clearBtn.addEventListener('click', () => {
             if (streamAbortController) streamAbortController.abort();
             messages = [];
+            saveSessionHistory();
             renderWelcomeMessage();
         });
     }
-    if (els.oauthBtn) {
-        els.oauthBtn.addEventListener('click', () => startOpenRouterOAuth());
+    if (els.nativeOauthBtn) {
+        els.nativeOauthBtn.addEventListener('click', () => handleNativeOAuthClick());
+    }
+    if (els.modelInput) {
+        els.modelInput.addEventListener('change', () => {
+            const m = els.modelInput.value.trim() || getProviderMeta(llmConfig.provider).default_model;
+            llmConfig.model = m;
+            llmConfig.modelsByProvider[llmConfig.provider] = m;
+            saveStorage();
+        });
     }
     if (els.saveBtn) {
         els.saveBtn.addEventListener('click', () => handleTestAndConnect());
@@ -857,7 +1102,12 @@ export async function initChatDrawer() {
         });
     }
 
-    // Restore open state and finish OAuth callback if present
     setDrawerOpen(state.chatOpen);
-    await maybeCompleteOpenRouterOAuth();
+
+    // Fallback for full-page OpenRouter redirect if popup was blocked
+    if (urlParams.get('code') && sessionStorage.getItem(PKCE_VERIFIER_SESSION_KEY)) {
+        const code = urlParams.get('code');
+        window.history.replaceState({}, '', window.location.pathname);
+        await finishOpenRouterCodeExchange(code);
+    }
 }
