@@ -2275,6 +2275,58 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     color: var(--accent);
 }
 
+.ai-chat-setup-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 0.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.ai-chat-setup-link {
+    color: var(--accent);
+    text-decoration: underline;
+    font-weight: 400;
+    white-space: nowrap;
+}
+
+.ai-chat-uri-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    margin: 0.3rem 0;
+}
+
+.ai-chat-uri-row code {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--bg-main);
+    border: 1px solid var(--border);
+    padding: 0.2rem 0.35rem;
+    font-size: 0.62rem;
+}
+
+.ai-chat-copy-uri-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-family: 'Fira Code', monospace;
+    font-size: 0.62rem;
+    padding: 0.18rem 0.42rem;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ai-chat-copy-uri-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
 .ai-chat-oauth-note {
     margin-top: 0.3rem;
     font-size: 0.66rem;

@@ -13,12 +13,15 @@ from peewee import SqliteDatabase
 from app.main import app
 from app.models import InsiderTrade, News, ParsedMetricsCache, Provento
 from app.services.chat_service import (
+    LLM_PROVIDERS,
     MAX_CONTEXT_CHARS,
+    _build_request_spec,
     build_system_prompt,
     enrich_pinned_tickers_from_db,
     list_providers,
     parse_openai_sse_line,
     resolve_api_key,
+    resolve_oauth_callback_url,
     sanitize_error,
 )
 
@@ -342,11 +345,13 @@ class TestChatEndpoints:
             r2 = client.post(
                 "/api/chat/verify",
                 headers={"X-LLM-Key": "sk-2"},
-                json={"provider": "copilot", "model": "o3-mini"},
+                json={"provider": "copilot", "model": "openai/o3-mini"},
             )
         assert r1.status_code == 200 and r2.status_code == 200
         assert captured[0]["max_tokens"] == 16
         assert captured[1]["max_completion_tokens"] == 64
+        assert LLM_PROVIDERS["copilot"]["url"] == "https://models.github.ai/inference/chat/completions"
+        assert LLM_PROVIDERS["copilot"]["default_model"] == "openai/gpt-4o"
 
     def test_chat_rejects_oversized_context_with_413(self):
         resp = client.post(
@@ -427,7 +432,7 @@ class TestNativeOAuthPopups:
         cb_replay = client.get(f"/api/chat/oauth/copilot/callback?code=c1&state={gh_state}")
         assert cb_replay.status_code == 400
 
-        # 2. Google (Gemini) start -> callback
+        # 2. Google (Gemini) start -> callback (includes offline refresh_token & expires_at)
         r_gg = client.get(
             "/api/chat/oauth/gemini/start?origin=http://localhost:3000",
             follow_redirects=False,
@@ -435,13 +440,83 @@ class TestNativeOAuthPopups:
         assert r_gg.status_code == 302
         loc_gg = r_gg.headers["location"]
         assert loc_gg.startswith("https://accounts.google.com/o/oauth2/v2/auth?")
-        gg_state = parse_qs(urlparse(loc_gg).query)["state"][0]
+        gg_qs = parse_qs(urlparse(loc_gg).query)
+        gg_state = gg_qs["state"][0]
+        assert gg_qs["access_type"] == ["offline"]
+        assert "https://www.googleapis.com/auth/generative-language" in gg_qs["scope"][0]
 
         with patch(
             "app.services.chat_service.httpx.AsyncClient",
-            _make_fake_async_client(post_resp=_FakePostResponse(200, {"access_token": "ya29_test_token"})),
+            _make_fake_async_client(
+                post_resp=_FakePostResponse(
+                    200,
+                    {
+                        "access_token": "ya29_test_token",
+                        "refresh_token": "1//test_refresh_token",
+                        "expires_in": 3600,
+                    },
+                )
+            ),
         ):
             cb_gg = client.get(f"/api/chat/oauth/gemini/callback?code=c2&state={gg_state}")
         assert cb_gg.status_code == 200
         assert "ya29_test_token" in cb_gg.text
+        assert "1//test_refresh_token" in cb_gg.text
+        assert "expires_at" in cb_gg.text
         assert '"http://localhost:3000"' in cb_gg.text
+
+    def test_resolve_oauth_callback_url_normalization_and_override(self, monkeypatch):
+        monkeypatch.delenv("OAUTH_REDIRECT_BASE", raising=False)
+        assert (
+            resolve_oauth_callback_url("gemini", "http://127.0.0.1:8000/api/chat/oauth/gemini/callback")
+            == "http://localhost:8000/api/chat/oauth/gemini/callback"
+        )
+        monkeypatch.setenv("OAUTH_REDIRECT_BASE", "https://intrinsic.example.com/")
+        assert (
+            resolve_oauth_callback_url("github", "http://127.0.0.1:8000/api/chat/oauth/github/callback")
+            == "https://intrinsic.example.com/api/chat/oauth/copilot/callback"
+        )
+
+    def test_google_oauth_refresh_and_quota_project_header(self, monkeypatch):
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "gg-id")
+        monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "gg-secret")
+        monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "my-gcp-project")
+
+        _, _, headers_oauth, _ = _build_request_spec(
+            "gemini", "gemini-2.5-flash", [{"role": "user", "content": "hi"}], "sys", "ya29_tok", True, 100
+        )
+        assert headers_oauth["x-goog-user-project"] == "my-gcp-project"
+
+        _, _, headers_aiza, _ = _build_request_spec(
+            "gemini", "gemini-2.5-flash", [{"role": "user", "content": "hi"}], "sys", "AIzaSyFakeKey", True, 100
+        )
+        assert "x-goog-user-project" not in headers_aiza
+
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(
+                post_resp=_FakePostResponse(200, {"access_token": "ya29_fresh", "expires_in": 3600})
+            ),
+        ):
+            r_ok = client.post(
+                "/api/chat/oauth/gemini/refresh",
+                json={"refresh_token": "1//secret_rt"},
+            )
+        assert r_ok.status_code == 200
+        assert r_ok.json()["key"] == "ya29_fresh"
+        assert isinstance(r_ok.json()["expires_at"], int)
+
+        secret_rt = "1//very_secret_refresh_token"
+        with patch(
+            "app.services.chat_service.httpx.AsyncClient",
+            _make_fake_async_client(
+                post_resp=_FakePostResponse(400, text=f"bad token {secret_rt}")
+            ),
+        ):
+            r_err = client.post(
+                "/api/chat/oauth/gemini/refresh",
+                json={"refresh_token": secret_rt},
+            )
+        assert r_err.status_code == 502
+        assert secret_rt not in r_err.json()["detail"]
+        assert "[REDACTED]" in r_err.json()["detail"]

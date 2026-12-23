@@ -36,12 +36,12 @@ LLM_PROVIDERS: Dict[str, Dict[str, Any]] = {
         "id": "copilot",
         "label": "Copilot (GitHub Models)",
         "protocol": "openai",
-        "url": "https://models.inference.ai.azure.com/chat/completions",
+        "url": "https://models.github.ai/inference/chat/completions",
         "env_var": "GITHUB_TOKEN",
         "auth_type": "oauth_or_key",
         "key_url": "https://github.com/settings/tokens",
-        "default_model": "gpt-4o",
-        "models": ["gpt-4o", "gpt-4o-mini", "o3-mini"],
+        "default_model": "openai/gpt-4o",
+        "models": ["openai/gpt-4o", "openai/gpt-4o-mini", "openai/o3-mini"],
     },
 }
 
@@ -50,7 +50,7 @@ GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GOOGLE_OAUTH_AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_GEMINI_SCOPES = (
-    "https://www.googleapis.com/auth/generative-language.retriever "
+    "https://www.googleapis.com/auth/generative-language "
     "https://www.googleapis.com/auth/cloud-platform"
 )
 
@@ -418,6 +418,10 @@ def _build_request_spec(
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
     }
+    if provider_id == "gemini" and not api_key.startswith("AIza"):
+        quota_project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+        if quota_project:
+            headers["x-goog-user-project"] = quota_project
     oai_messages = [{"role": "system", "content": system_prompt}, *messages]
     payload: Dict[str, Any] = {
         "model": resolved_model,
@@ -488,6 +492,15 @@ def _normalize_oauth_provider(provider_id: str) -> str:
     raise ValueError(f"Direct OAuth popup is not supported for provider: {provider_id!r}")
 
 
+def resolve_oauth_callback_url(provider_id: str, fallback_url: str) -> str:
+    """Normalize callback URI to avoid localhost vs 127.0.0.1 redirect_uri_mismatch."""
+    norm = _normalize_oauth_provider(provider_id)
+    override_base = os.getenv("OAUTH_REDIRECT_BASE", "").strip().rstrip("/")
+    if override_base:
+        return f"{override_base}/api/chat/oauth/{norm}/callback"
+    return fallback_url.replace("http://127.0.0.1:", "http://localhost:")
+
+
 def _prune_expired_oauth_states() -> None:
     now = time.time()
     expired = [
@@ -546,7 +559,7 @@ def build_oauth_authorize_url(provider_id: str, origin: str, callback_url: str) 
         "redirect_uri": callback_url,
         "response_type": "code",
         "scope": GOOGLE_GEMINI_SCOPES,
-        "access_type": "online",
+        "access_type": "offline",
         "prompt": "consent",
         "state": state,
     }
@@ -631,11 +644,64 @@ async def complete_oauth_callback(
             "error": sanitize_error(str(err_msg)),
         }
 
-    return origin, {
+    result: Dict[str, Any] = {
         "type": "intrinsic-oauth-result",
         "provider": norm,
         "key": token,
     }
+    if norm == "gemini" and isinstance(data, dict):
+        refresh_tok = data.get("refresh_token")
+        if isinstance(refresh_tok, str) and refresh_tok:
+            result["refresh_token"] = refresh_tok
+        expires_in = data.get("expires_in")
+        if isinstance(expires_in, (int, float)) and expires_in > 0:
+            result["expires_at"] = int(time.time()) + int(expires_in)
+
+    return origin, result
+
+
+async def refresh_google_oauth_token(refresh_token: str) -> Dict[str, Any]:
+    """Exchange a Google OAuth refresh_token for a fresh access_token."""
+    cleaned = (refresh_token or "").strip()
+    if not cleaned:
+        raise ValueError("Missing refresh token.")
+    client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "").strip()
+    client_secret = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+    if not client_id or not client_secret:
+        raise RuntimeError(
+            "Google OAuth is not configured. Set GOOGLE_OAUTH_CLIENT_ID and "
+            "GOOGLE_OAUTH_CLIENT_SECRET in .env."
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.post(
+                GOOGLE_OAUTH_TOKEN_URL,
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "refresh_token": cleaned,
+                    "grant_type": "refresh_token",
+                },
+            )
+    except httpx.HTTPError as e:
+        raise ValueError(f"Token refresh failed: {sanitize_error(str(e), cleaned)}") from e
+
+    if resp.status_code >= 400:
+        raise ValueError(
+            f"Google token refresh returned HTTP {resp.status_code}: {sanitize_error(resp.text, cleaned)}"
+        )
+
+    data = resp.json() if resp.content else {}
+    token = data.get("access_token") if isinstance(data, dict) else None
+    if not token or not isinstance(token, str):
+        raise ValueError("Google token refresh response did not include an access_token.")
+
+    out: Dict[str, Any] = {"key": token}
+    expires_in = data.get("expires_in") if isinstance(data, dict) else None
+    if isinstance(expires_in, (int, float)) and expires_in > 0:
+        out["expires_at"] = int(time.time()) + int(expires_in)
+    return out
 
 
 def render_oauth_popup_html(origin: str, payload: Dict[str, Any]) -> str:

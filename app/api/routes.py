@@ -33,8 +33,10 @@ from ..services.chat_service import (
     build_oauth_authorize_url,
     complete_oauth_callback,
     list_providers,
+    refresh_google_oauth_token,
     render_oauth_popup_html,
     resolve_api_key,
+    resolve_oauth_callback_url,
     stream_chat_completion,
     verify_provider_connection,
 )
@@ -431,6 +433,10 @@ async def verify_chat_provider(
         raise HTTPException(status_code=502, detail=str(e))
 
 
+class GoogleRefreshRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=1, max_length=2048)
+
+
 @router.get("/chat/oauth/{provider}/start")
 def oauth_start(
     provider: str,
@@ -438,7 +444,9 @@ def oauth_start(
     origin: str = Query(..., min_length=1, max_length=200),
 ):
     """Redirect a native browser popup to GitHub (Copilot) or Google (Gemini) OAuth."""
-    callback_url = str(request.url_for("oauth_callback", provider=provider))
+    callback_url = resolve_oauth_callback_url(
+        provider, str(request.url_for("oauth_callback", provider=provider))
+    )
     try:
         auth_url = build_oauth_authorize_url(provider, origin=origin, callback_url=callback_url)
     except ValueError as e:
@@ -446,6 +454,17 @@ def oauth_start(
     except RuntimeError as e:
         raise HTTPException(status_code=501, detail=str(e))
     return RedirectResponse(auth_url, status_code=302)
+
+
+@router.post("/chat/oauth/gemini/refresh")
+async def oauth_gemini_refresh(req: GoogleRefreshRequest):
+    """Refresh an expired Google OAuth access token using its offline refresh_token."""
+    try:
+        return await refresh_google_oauth_token(req.refresh_token)
+    except RuntimeError as e:
+        raise HTTPException(status_code=501, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @router.get("/chat/oauth/{provider}/callback", name="oauth_callback")

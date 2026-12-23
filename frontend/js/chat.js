@@ -8,10 +8,17 @@ import { escapeHTML } from './utils.js';
 
 const STORAGE_KEYS_KEY = 'intrinsic_llm_keys';
 const STORAGE_CONFIG_KEY = 'intrinsic_llm_config';
+const STORAGE_OAUTH_META_KEY = 'intrinsic_llm_oauth_meta';
 const SESSION_HISTORY_KEY = 'intrinsic_chat_history';
 const MAX_PINNED = 5;
 const MAX_VISIBLE_ROWS = 25;
 const MAX_HISTORY_MESSAGES = 20;
+
+const LEGACY_COPILOT_MODELS = {
+    'gpt-4o': 'openai/gpt-4o',
+    'gpt-4o-mini': 'openai/gpt-4o-mini',
+    'o3-mini': 'openai/o3-mini',
+};
 
 const FALLBACK_PROVIDERS = [
     {
@@ -30,8 +37,8 @@ const FALLBACK_PROVIDERS = [
         label: 'Copilot (GitHub Models)',
         auth_type: 'oauth_or_key',
         key_url: 'https://github.com/settings/tokens',
-        default_model: 'gpt-4o',
-        models: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+        default_model: 'openai/gpt-4o',
+        models: ['openai/gpt-4o', 'openai/gpt-4o-mini', 'openai/o3-mini'],
         env_configured: false,
         oauth_mode: 'github_oauth',
         oauth_configured: false,
@@ -81,6 +88,7 @@ const QUICK_PROMPTS = {
 
 let providers = [...FALLBACK_PROVIDERS];
 let savedKeys = {};
+let oauthMeta = {};
 let llmConfig = {
     provider: 'gemini',
     model: 'gemini-2.5-flash',
@@ -101,11 +109,20 @@ function loadStorage() {
         savedKeys = {};
     }
     try {
+        oauthMeta = JSON.parse(localStorage.getItem(STORAGE_OAUTH_META_KEY) || '{}') || {};
+    } catch {
+        oauthMeta = {};
+    }
+    try {
         const cfg = JSON.parse(localStorage.getItem(STORAGE_CONFIG_KEY) || '{}') || {};
+        const modelsByProvider = (cfg.modelsByProvider && typeof cfg.modelsByProvider === 'object') ? cfg.modelsByProvider : {};
+        if (modelsByProvider.copilot && LEGACY_COPILOT_MODELS[modelsByProvider.copilot]) {
+            modelsByProvider.copilot = LEGACY_COPILOT_MODELS[modelsByProvider.copilot];
+        }
         llmConfig = {
             provider: cfg.provider || 'gemini',
             model: cfg.model || '',
-            modelsByProvider: (cfg.modelsByProvider && typeof cfg.modelsByProvider === 'object') ? cfg.modelsByProvider : {},
+            modelsByProvider,
             verifiedProviders: cfg.verifiedProviders || {},
         };
     } catch {
@@ -122,6 +139,7 @@ function loadStorage() {
 function saveStorage() {
     localStorage.setItem(STORAGE_KEYS_KEY, JSON.stringify(savedKeys));
     localStorage.setItem(STORAGE_CONFIG_KEY, JSON.stringify(llmConfig));
+    localStorage.setItem(STORAGE_OAUTH_META_KEY, JSON.stringify(oauthMeta));
 }
 
 function saveSessionHistory() {
@@ -201,35 +219,55 @@ function syncConnectPanelFields() {
         }
     }
 
-    // Native OAuth popup button (Gemini via Google, Copilot via GitHub)
+    // Native OAuth popup button or crisp 1-Time OAuth Setup Card
     if (els.nativeOauthWrap && els.nativeOauthBtn && els.oauthNote && els.oauthSetup) {
-        const apiOrigin = new URL(API_BASE, window.location.origin).origin;
+        const apiOrigin = new URL(API_BASE, window.location.origin).origin
+            .replace('http://127.0.0.1:', 'http://localhost:');
+        const isCopilot = p.oauth_mode === 'github_oauth';
+        const callbackUri = `${apiOrigin}/api/chat/oauth/${isCopilot ? 'copilot' : 'gemini'}/callback`;
         els.nativeOauthWrap.style.display = 'block';
-        if (p.oauth_mode === 'github_oauth') {
-            els.nativeOauthBtn.textContent = '🐙 Sign in with GitHub (Copilot)';
-            els.nativeOauthBtn.disabled = !p.oauth_configured;
-            if (p.oauth_configured) {
-                els.oauthNote.textContent = 'Opens GitHub OAuth popup for GitHub Models.';
-                els.oauthSetup.style.display = 'none';
-            } else {
-                els.oauthNote.textContent = 'GitHub OAuth popup not configured in .env yet.';
-                els.oauthSetup.innerHTML =
-                    'Add <code>GITHUB_OAUTH_CLIENT_ID</code> &amp; <code>GITHUB_OAUTH_CLIENT_SECRET</code> to <code>.env</code> ' +
-                    '(callback: <code>' + escapeHTML(`${apiOrigin}/api/chat/oauth/copilot/callback`) + '</code>) and restart <code>bash start.sh</code>.';
-                els.oauthSetup.style.display = 'block';
-            }
+
+        if (p.oauth_configured) {
+            els.nativeOauthBtn.style.display = 'block';
+            els.nativeOauthBtn.disabled = false;
+            els.nativeOauthBtn.textContent = isCopilot
+                ? '🐙 Sign in with GitHub (Copilot)'
+                : '🔵 Sign in with Google (Gemini)';
+            els.oauthNote.textContent = isCopilot
+                ? 'Opens GitHub OAuth popup for GitHub Models.'
+                : 'Opens Google OAuth popup for Gemini API (auto-refreshes session).';
+            els.oauthSetup.style.display = 'none';
+            els.oauthSetup.innerHTML = '';
         } else {
-            els.nativeOauthBtn.textContent = '🔵 Sign in with Google (Gemini)';
-            els.nativeOauthBtn.disabled = !p.oauth_configured;
-            if (p.oauth_configured) {
-                els.oauthNote.textContent = 'Opens Google OAuth popup for Gemini API.';
-                els.oauthSetup.style.display = 'none';
-            } else {
-                els.oauthNote.textContent = 'Google OAuth popup not configured in .env yet.';
-                els.oauthSetup.innerHTML =
-                    'Add <code>GOOGLE_OAUTH_CLIENT_ID</code> &amp; <code>GOOGLE_OAUTH_CLIENT_SECRET</code> to <code>.env</code> ' +
-                    '(redirect URI: <code>' + escapeHTML(`${apiOrigin}/api/chat/oauth/gemini/callback`) + '</code>) and restart <code>bash start.sh</code>.';
-                els.oauthSetup.style.display = 'block';
+            els.nativeOauthBtn.style.display = 'none';
+            els.oauthNote.textContent = '';
+            const consoleUrl = isCopilot
+                ? 'https://github.com/settings/developers'
+                : 'https://console.cloud.google.com/apis/credentials';
+            const consoleLabel = isCopilot ? 'Create GitHub OAuth App ↗' : 'Create Google OAuth Client ↗';
+            const titleLabel = isCopilot ? '1-Time GitHub OAuth Setup' : '1-Time Google OAuth Setup';
+            const varsHtml = isCopilot
+                ? '<code>GITHUB_OAUTH_CLIENT_ID</code> &amp; <code>GITHUB_OAUTH_CLIENT_SECRET</code>'
+                : '<code>GOOGLE_OAUTH_CLIENT_ID</code> &amp; <code>GOOGLE_OAUTH_CLIENT_SECRET</code>';
+            els.oauthSetup.innerHTML =
+                `<div class="ai-chat-setup-header"><span>${titleLabel}</span>` +
+                `<a href="${consoleUrl}" target="_blank" rel="noopener noreferrer" class="ai-chat-setup-link">${consoleLabel}</a></div>` +
+                `<div>Callback URI:</div>` +
+                `<div class="ai-chat-uri-row"><code>${escapeHTML(callbackUri)}</code>` +
+                `<button type="button" class="ai-chat-copy-uri-btn" data-copy-uri="${escapeHTML(callbackUri)}">Copy URI</button></div>` +
+                `<div>Set ${varsHtml} in <code>.env</code> and restart <code>bash start.sh</code>.</div>`;
+            els.oauthSetup.style.display = 'block';
+            const copyBtn = els.oauthSetup.querySelector('.ai-chat-copy-uri-btn');
+            if (copyBtn) {
+                copyBtn.addEventListener('click', async () => {
+                    try {
+                        await navigator.clipboard.writeText(copyBtn.dataset.copyUri);
+                        copyBtn.textContent = 'Copied ✓';
+                        setTimeout(() => { copyBtn.textContent = 'Copy URI'; }, 1400);
+                    } catch {
+                        copyBtn.textContent = 'Failed';
+                    }
+                });
             }
         }
     }
@@ -326,6 +364,12 @@ function setupOAuthMessageListener() {
             if (msg.key) {
                 const pid = String(msg.provider);
                 savedKeys[pid] = msg.key;
+                if (msg.refresh_token || msg.expires_at) {
+                    oauthMeta[pid] = {
+                        refresh_token: msg.refresh_token || (oauthMeta[pid] && oauthMeta[pid].refresh_token) || null,
+                        expires_at: msg.expires_at || null,
+                    };
+                }
                 llmConfig.provider = pid;
                 llmConfig.model = getModelForProvider(pid);
                 llmConfig.verifiedProviders[pid] = true;
@@ -648,6 +692,27 @@ function setStreamingUI(active) {
     if (els.stopBtn) els.stopBtn.style.display = active ? 'inline-block' : 'none';
 }
 
+async function ensureFreshOAuthToken(providerId) {
+    if (providerId !== 'gemini') return;
+    const meta = oauthMeta.gemini;
+    if (!meta || !meta.refresh_token || !meta.expires_at) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (meta.expires_at - nowSec > 60) return;
+
+    const resp = await fetch(`${API_BASE}/chat/oauth/gemini/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: meta.refresh_token }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.key) {
+        throw new Error(data.detail || 'Google session expired. Please sign in again.');
+    }
+    savedKeys.gemini = data.key;
+    oauthMeta.gemini.expires_at = data.expires_at || null;
+    saveStorage();
+}
+
 async function sendMessage() {
     if (!els.input || streamAbortController) return;
     const text = els.input.value.trim();
@@ -656,6 +721,14 @@ async function sendMessage() {
     if (!isProviderConnected(llmConfig.provider)) {
         setConnectPanelVisible(true);
         setConnectFeedback('Please connect an LLM provider first.', 'err');
+        return;
+    }
+
+    try {
+        await ensureFreshOAuthToken(llmConfig.provider);
+    } catch (err) {
+        setConnectPanelVisible(true);
+        setConnectFeedback(err.message, 'err');
         return;
     }
 
@@ -822,10 +895,12 @@ async function handleTestAndConnect() {
 function handleDisconnect() {
     const pid = llmConfig.provider;
     delete savedKeys[pid];
+    delete oauthMeta[pid];
     delete llmConfig.verifiedProviders[pid];
     saveStorage();
     if (els.keyInput) els.keyInput.value = '';
     renderProviderTabs();
+    syncConnectPanelFields();
     updateStatusBadge();
     setConnectFeedback(`Disconnected ${getProviderMeta(pid).label}.`, '');
 }
