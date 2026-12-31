@@ -192,12 +192,25 @@ class FundamentusProvider(MetricsProvider):
     """Override provider for Brazilian FIIs (runs after yfinance)."""
 
     def __init__(self, session: Optional[requests.Session] = None):
-        self._session = session or requests.Session()
-        self._session.headers.update(HTTP_HEADERS)
+        self._injected_session = session
+        if self._injected_session is not None:
+            self._injected_session.headers.update(HTTP_HEADERS)
+        self._local = threading.local()
         self._listing: Dict[str, Dict[str, Any]] = {}
         self._listing_fetched_at: float = 0.0
         self._lock = threading.Lock()
+        self._rate_lock = threading.Lock()
         self._last_request_at: float = 0.0
+
+    def _get_session(self) -> requests.Session:
+        if self._injected_session is not None:
+            return self._injected_session
+        sess = getattr(self._local, "session", None)
+        if sess is None:
+            sess = requests.Session()
+            sess.headers.update(HTTP_HEADERS)
+            self._local.session = sess
+        return sess
 
     @property
     def name(self) -> str:
@@ -210,12 +223,19 @@ class FundamentusProvider(MetricsProvider):
     # -- HTTP --
 
     def _get(self, url: str, params: Optional[Dict[str, str]] = None) -> Optional[str]:
-        wait = MIN_SECONDS_BETWEEN_REQUESTS - (time.monotonic() - self._last_request_at)
-        if wait > 0:
-            time.sleep(wait)
-        try:
-            response = self._session.get(url, params=params, timeout=HTTP_TIMEOUT)
+        with self._rate_lock:
+            now = time.monotonic()
+            wait = MIN_SECONDS_BETWEEN_REQUESTS - (now - self._last_request_at)
+            if wait > 0:
+                time.sleep(wait)
             self._last_request_at = time.monotonic()
+        try:
+            sess = self._get_session()
+            if self._injected_session is not None:
+                with self._rate_lock:
+                    response = sess.get(url, params=params, timeout=HTTP_TIMEOUT)
+            else:
+                response = sess.get(url, params=params, timeout=HTTP_TIMEOUT)
             response.raise_for_status()
             return _decode(response.content)
         except requests.RequestException as e:

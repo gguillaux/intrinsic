@@ -3,9 +3,9 @@
  * 90-day Ticker History Drawer, Proventos Calendar, and Browser Alerts polling.
  */
 import { API_BASE, TAB_CONFIG, callbacks, dom, state } from './state.js';
-import { buildWatchQuery, escapeHTML, formatIsoDate, safeUrl } from './utils.js';
+import { buildWatchQuery, escapeHTML, formatIsoDate, getAdminHeaders, safeUrl, showToast } from './utils.js';
 
-export function setNewsPresetDays(days) {
+function setNewsPresetDays(days) {
     const end = new Date();
     const start = new Date();
     start.setDate(end.getDate() - (days - 1));
@@ -49,38 +49,47 @@ export function parseNewsItems(data) {
         }
 
         let asset = '-';
-        let headlineStr = item.title || "";
-
-        const tickerMatch = headlineStr.match(/\(([A-Z0-9]+)\)/);
-        if (tickerMatch) {
-            asset = tickerMatch[1];
-            headlineStr = headlineStr.replace(tickerMatch[0], '').replace(/\s+/g, ' ').trim();
-        }
-
-        const dashParts = headlineStr.split(' - ');
-        let companyName = dashParts[0].trim();
+        let companyName = '';
         let actualNewsType = '-';
 
-        if (dashParts.length > 1 && dashParts[1].trim() !== '') {
-            actualNewsType = dashParts[1].trim();
-        }
+        if (item.asset && item.company && item.news_type) {
+            // Skip client-side regex parsing when backend already provided parsed fields
+            asset = item.asset;
+            companyName = item.company;
+            actualNewsType = item.news_type;
+        } else {
+            let headlineStr = item.title || "";
 
-        if (actualNewsType === '-') {
-            const upperHeadline = companyName.toUpperCase();
-            for (const kt of KNOWN_NEWS_TYPES) {
-                if (upperHeadline.includes(kt)) {
-                    actualNewsType = kt;
-                    const regexStr = kt.split(' ').join('\\s+');
-                    companyName = companyName.replace(new RegExp(regexStr, 'ig'), '').trim();
-                    companyName = companyName.replace(/^[-:\s]+|[-:\s]+$/g, '').trim();
-                    if (!companyName) companyName = actualNewsType;
-                    break;
+            const tickerMatch = headlineStr.match(/\(([A-Z0-9]+)\)/);
+            if (tickerMatch) {
+                asset = tickerMatch[1];
+                headlineStr = headlineStr.replace(tickerMatch[0], '').replace(/\s+/g, ' ').trim();
+            }
+
+            const dashParts = headlineStr.split(' - ');
+            companyName = dashParts[0].trim();
+
+            if (dashParts.length > 1 && dashParts[1].trim() !== '') {
+                actualNewsType = dashParts[1].trim();
+            }
+
+            if (actualNewsType === '-') {
+                const upperHeadline = companyName.toUpperCase();
+                for (const kt of KNOWN_NEWS_TYPES) {
+                    if (upperHeadline.includes(kt)) {
+                        actualNewsType = kt;
+                        const regexStr = kt.split(' ').join('\\s+');
+                        companyName = companyName.replace(new RegExp(regexStr, 'ig'), '').trim();
+                        companyName = companyName.replace(/^[-:\s]+|[-:\s]+$/g, '').trim();
+                        if (!companyName) companyName = actualNewsType;
+                        break;
+                    }
                 }
             }
-        }
 
-        actualNewsType = actualNewsType.replace(/\s*-?\s*\d{2}\/\d{2}\/\d{4}(\s+\d{2}:\d{2})?\s*$/, '').trim();
-        actualNewsType = actualNewsType.replace(/\s*-?\s*\d{2}\/\d{4}\s*$/, '').trim();
+            actualNewsType = actualNewsType.replace(/\s*-?\s*\d{2}\/\d{2}\/\d{4}(\s+\d{2}:\d{2})?\s*$/, '').trim();
+            actualNewsType = actualNewsType.replace(/\s*-?\s*\d{2}\/\d{4}\s*$/, '').trim();
+        }
 
         item.parsedDate = formattedDate;
         item.parsedTime = timePart;
@@ -229,7 +238,7 @@ export function initNewsControls() {
             try {
                 await fetch(`${API_BASE}/news/enrich`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
                     body: JSON.stringify({ tickers: tickers.slice(0, 25), market: state.currentNewsMarket }),
                 });
                 await callbacks.loadTabData('market-news');
@@ -487,7 +496,9 @@ async function loadProventosCalendar(forceRefresh = false) {
     try {
         const params = buildWatchQuery();
         if (forceRefresh) params.set('refresh', 'true');
-        const resp = await fetch(`${API_BASE}/news/proventos?${params.toString()}`);
+        const resp = await fetch(`${API_BASE}/news/proventos?${params.toString()}`, {
+            headers: forceRefresh ? { ...getAdminHeaders() } : {},
+        });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         proventosCache = await resp.json();
         renderProventosTable();
@@ -558,7 +569,7 @@ if (dom.newsAlertsBtn) {
     dom.newsAlertsBtn.addEventListener('click', async () => {
         if (!state.newsAlertsEnabled) {
             if (typeof Notification === 'undefined') {
-                alert('Browser notifications are not supported in this browser.');
+                showToast('Browser notifications are not supported in this browser.', 'error');
                 return;
             }
             const perm = Notification.permission === 'granted'

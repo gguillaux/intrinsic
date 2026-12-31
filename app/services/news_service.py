@@ -1,5 +1,8 @@
 import datetime
 import logging
+import re
+import threading
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import requests
@@ -20,11 +23,79 @@ from .reaction_service import (
 logger = logging.getLogger(__name__)
 
 _aliases_bootstrapped = False
+_backfill_completed = False
 _ALIAS_BOOTSTRAP_LIMIT = 5000
+_TODAY_FETCH_COOLDOWN_SECONDS = 60.0
+_today_fetch_lock = threading.Lock()
+_last_today_fetch_ts: float = 0.0
 _BATCH_INSERT_SIZE = 500
 MAX_FETCH_CHUNK_DAYS = 7
 MAX_NEWS_LIMIT = 500
 DEFAULT_NEWS_LIMIT = 200
+DEFAULT_ROUTINE_RETENTION_DAYS = 90
+
+_B3_DETAIL_BASE = "https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/Detail"
+_B3_LINK_RE = re.compile(
+    r"^https://sistemasweb\.b3\.com\.br/PlantaoNoticias/Noticias/Detail"
+    r"\?idNoticia=(\d+)&agencia=18&dataNoticia=(\d{4}-\d{2}-\d{2})$"
+)
+
+
+def compact_b3_link(link: str) -> str:
+    """Stores B3 Plantão detail URLs as compact `b3:<idNoticia>` tokens (~90% smaller)."""
+    if not link:
+        return ""
+    m = _B3_LINK_RE.match(link.strip())
+    if m:
+        return f"b3:{m.group(1)}"
+    return link
+
+
+def expand_news_link(link: Optional[str], published_at: Any = None) -> str:
+    """Expands compact `b3:<idNoticia>` tokens back to full B3 Plantão detail URLs."""
+    if not link:
+        return ""
+    if link.startswith("b3:"):
+        rest = link[3:]
+        if ":" in rest:
+            id_noticia, date_str = rest.split(":", 1)
+        elif isinstance(published_at, datetime.datetime):
+            id_noticia, date_str = rest, published_at.strftime("%Y-%m-%d")
+        elif isinstance(published_at, datetime.date):
+            id_noticia, date_str = rest, published_at.isoformat()
+        elif isinstance(published_at, str) and len(published_at) >= 10:
+            id_noticia, date_str = rest, published_at[:10]
+        else:
+            id_noticia, date_str = rest, datetime.date.today().isoformat()
+        return f"{_B3_DETAIL_BASE}?idNoticia={id_noticia}&agencia=18&dataNoticia={date_str}"
+    return link
+
+
+def resolve_news_tz(market: Optional[str], tz: Optional[str] = None) -> str:
+    """Resolves timezone implicitly from `market` when not explicitly stored."""
+    if tz:
+        return tz
+    return "America/New_York" if (market or "").strip().upper() == "US" else "America/Sao_Paulo"
+
+
+def prune_old_routine_news(retention_days: int = DEFAULT_ROUTINE_RETENTION_DAYS) -> int:
+    """
+    Deletes low-signal `routine` and `other` filings older than `retention_days`.
+    Preserves 100% of `material`, `proventos`, and `insider` filings.
+    """
+    safe_days = max(1, int(retention_days))
+    cutoff_dt = datetime.datetime.combine(
+        datetime.date.today() - datetime.timedelta(days=safe_days),
+        datetime.time.min,
+    )
+    deleted = (
+        News.delete()
+        .where((News.category.in_(["routine", "other"])) & (News.published_at < cutoff_dt))
+        .execute()
+    )
+    if deleted:
+        logger.info("Pruned %d routine/other news rows older than %d days", deleted, safe_days)
+    return int(deleted)
 
 
 def _enrich_title(title: str) -> Dict[str, Any]:
@@ -65,8 +136,20 @@ def _refresh_aliases() -> bool:
     return False
 
 
+def reset_news_runtime_state() -> None:
+    """Test helper to reset one-shot alias/backfill flags and today cooldown."""
+    global _aliases_bootstrapped, _backfill_completed, _last_today_fetch_ts
+    _aliases_bootstrapped = False
+    _backfill_completed = False
+    with _today_fetch_lock:
+        _last_today_fetch_ts = 0.0
+
+
 def backfill_parsed_news(recheck_missing_assets: bool = False, limit: int = 5000) -> int:
     """Populates persisted parsed columns in fast batches for legacy rows missing them."""
+    global _backfill_completed
+    if _backfill_completed and not recheck_missing_assets:
+        return 0
     updated = 0
     try:
         condition = News.category.is_null(True)
@@ -79,6 +162,7 @@ def backfill_parsed_news(recheck_missing_assets: bool = False, limit: int = 5000
             .limit(limit)
         )
         if not pending:
+            _backfill_completed = True
             return 0
         params = []
         for row in pending:
@@ -103,6 +187,7 @@ def backfill_parsed_news(recheck_missing_assets: bool = False, limit: int = 5000
                 )
             updated = len(params)
             logger.info("Backfilled parsed metadata for %d news rows", updated)
+        _backfill_completed = True
     except Exception as e:
         logger.warning("News backfill skipped: %s", e)
     return updated
@@ -243,8 +328,9 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
             title = msg["headline"]
             dt = msg.get("dateTime", "")
             date_param = dt[:10] if dt else end_str
-            full_link = (
-                "https://sistemasweb.b3.com.br/PlantaoNoticias/Noticias/Detail"
+            compact_link = f"b3:{id_noticia}"
+            legacy_link = (
+                f"{_B3_DETAIL_BASE}"
                 f"?idNoticia={id_noticia}&agencia=18&dataNoticia={date_param}"
             )
             try:
@@ -259,7 +345,8 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
             meta = _enrich_title(title)
             candidates.append({
                 "title": title,
-                "link": full_link,
+                "link": compact_link,
+                "_legacy_link": legacy_link,
                 "published_at": pub_dt,
                 "source": "B3",
                 "market": "BR",
@@ -270,14 +357,17 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
                 "category": meta["category"],
                 "instrument": meta["instrument"],
                 "is_correction": meta["is_correction"],
-                "tz": "America/Sao_Paulo",
+                "tz": "",
             })
 
     if candidates:
-        links = [c["link"] for c in candidates]
+        all_links = []
+        for c in candidates:
+            all_links.append(c["link"])
+            all_links.append(c["_legacy_link"])
         existing_links = set()
-        for i in range(0, len(links), _BATCH_INSERT_SIZE):
-            batch_links = links[i : i + _BATCH_INSERT_SIZE]
+        for i in range(0, len(all_links), _BATCH_INSERT_SIZE):
+            batch_links = all_links[i : i + _BATCH_INSERT_SIZE]
             for r in News.select(News.link).where(News.link.in_(batch_links)):
                 existing_links.add(r.link)
 
@@ -285,7 +375,8 @@ def _fetch_b3_chunk(chunk_start: datetime.date, chunk_end: datetime.date) -> int
         new_records: List[Dict[str, Any]] = []
         for c in candidates:
             lk = c["link"]
-            if lk not in existing_links and lk not in seen_new:
+            legacy_lk = c.pop("_legacy_link")
+            if lk not in existing_links and legacy_lk not in existing_links and lk not in seen_new:
                 seen_new.add(lk)
                 new_records.append(c)
 
@@ -341,12 +432,23 @@ def fetch_and_store_news(
     if (end_date - start_date).days > 90:
         start_date = end_date - datetime.timedelta(days=90)
 
+    global _last_today_fetch_ts
     logged = _get_logged_dates(start_date, end_date)
     chunks = compute_fetch_chunks(start_date, end_date, logged, today=today)
     for chunk_start, chunk_end in chunks:
+        is_today_only = chunk_start == today and chunk_end == today
+        if is_today_only:
+            now_mono = time.monotonic()
+            with _today_fetch_lock:
+                if _last_today_fetch_ts > 0 and (now_mono - _last_today_fetch_ts) < _TODAY_FETCH_COOLDOWN_SECONDS:
+                    logger.debug("Skipping B3 today fetch (cooldown active)")
+                    continue
         try:
             _fetch_b3_chunk(chunk_start, chunk_end)
             _mark_dates_fetched(chunk_start, chunk_end, today=today)
+            if chunk_end >= today:
+                with _today_fetch_lock:
+                    _last_today_fetch_ts = time.monotonic()
         except Exception as e:
             logger.error("Failed to fetch news chunk %s..%s: %s", chunk_start, chunk_end, e)
 
@@ -391,6 +493,8 @@ def fetch_and_store_news(
     for row in rows:
         if row.get("category") is None:
             row.update(_enrich_title(row.get("title", "")))
+        row["link"] = expand_news_link(row.get("link"), row.get("published_at"))
+        row["tz"] = resolve_news_tz(row.get("market"), row.get("tz"))
         asset_root = extract_ticker_root(row.get("asset") or "")
         row["in_watchlist"] = bool(asset_root and asset_root in watchlist_roots)
 
@@ -484,8 +588,12 @@ def get_ticker_news_history(
         for row in rows:
             if row.get("category") is None:
                 row.update(_enrich_title(row.get("title", "")))
+            row["link"] = expand_news_link(row.get("link"), row.get("published_at"))
+            row["tz"] = resolve_news_tz(row.get("market"), row.get("tz"))
         attach_metrics_context(rows)
     else:
+        for row in rows:
+            row["tz"] = resolve_news_tz(row.get("market"), row.get("tz"))
         from .sec_news_service import _attach_us_metrics
         _attach_us_metrics(rows)
 

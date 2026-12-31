@@ -60,6 +60,11 @@ export function getConfigKeyForTab(tabId) {
     return null;
 }
 
+export function getAdminHeaders() {
+    const key = (sessionStorage.getItem('intrinsic_admin_api_key') || '').trim();
+    return key ? { 'X-API-Key': key } : {};
+}
+
 export function buildWatchQuery() {
     const params = new URLSearchParams();
     params.set('market', state.currentNewsMarket);
@@ -78,4 +83,16 @@ export function buildWatchQuery() {
         if (dom.indexSelect && dom.indexSelect.value) params.set('index', dom.indexSelect.value);
     }
     return params;
+}
+
+export function showToast(message, type = 'info', durationMs = 3200) {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+    const el = document.createElement('div');
+    el.className = `toast-msg ${type === 'error' ? 'toast-error' : (type === 'ok' ? 'toast-ok' : '')}`;
+    el.textContent = String(message || '');
+    container.appendChild(el);
+    setTimeout(() => {
+        el.remove();
+    }, durationMs);
 }

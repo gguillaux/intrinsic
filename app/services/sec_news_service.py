@@ -10,6 +10,8 @@ import concurrent.futures
 import datetime
 import json
 import logging
+import threading
+import time
 from typing import Any, Dict, List, Optional, Set
 
 from ..config import DEFAULT_US_REITS, DEFAULT_US_STOCKS
@@ -54,8 +56,28 @@ def _parse_csv(raw: Optional[str]) -> List[str]:
     return [p.strip() for p in raw.split(",") if p.strip()]
 
 
+_US_METRICS_CACHE_TTL = 60.0
+_US_METRICS_LOCK = threading.Lock()
+_US_METRICS_CACHE: Optional[Dict[str, Dict[str, Any]]] = None
+_US_METRICS_CACHED_AT: float = 0.0
+
+
+def invalidate_us_metrics_cache() -> None:
+    """Invalidates the short-TTL in-memory US metrics cache."""
+    global _US_METRICS_CACHE, _US_METRICS_CACHED_AT
+    with _US_METRICS_LOCK:
+        _US_METRICS_CACHE = None
+        _US_METRICS_CACHED_AT = 0.0
+
+
 def _build_us_metrics_cache() -> Dict[str, Dict[str, Any]]:
-    """Loads exact-ticker cached US payloads from `ParsedMetricsCache`."""
+    """Loads exact-ticker cached US payloads from `ParsedMetricsCache` (60s in-memory TTL)."""
+    global _US_METRICS_CACHE, _US_METRICS_CACHED_AT
+    now = time.monotonic()
+    with _US_METRICS_LOCK:
+        if _US_METRICS_CACHE is not None and (now - _US_METRICS_CACHED_AT) < _US_METRICS_CACHE_TTL:
+            return _US_METRICS_CACHE
+
     cache: Dict[str, Dict[str, Any]] = {}
     try:
         for rec in ParsedMetricsCache.select(ParsedMetricsCache.ticker, ParsedMetricsCache.data).iterator():
@@ -70,6 +92,10 @@ def _build_us_metrics_cache() -> Dict[str, Dict[str, Any]]:
                 cache[normalize_us_ticker(t)] = payload
     except Exception as e:
         logger.debug("US metrics cache read skipped: %s", e)
+
+    with _US_METRICS_LOCK:
+        _US_METRICS_CACHE = cache
+        _US_METRICS_CACHED_AT = time.monotonic()
     return cache
 
 
@@ -113,7 +139,7 @@ def _persist_sec_filings(filings: List[Dict[str, Any]], cutoff_date: datetime.da
             "items": f.get("items"),
             "cik": f["cik"],
             "accession": f["accession"],
-            "tz": "America/New_York",
+            "tz": "",
         })
 
     if not candidates:
@@ -239,13 +265,18 @@ def fetch_and_store_sec_news(
 
     cat_list = [c.lower() for c in _parse_csv(categories)]
     if cat_list:
-        query = query.where(News.category.in_(cat_list))
+        cat_cond = News.category.in_(cat_list)
+        if "insider" in cat_list:
+            cat_cond = cat_cond | (
+                News.form_type.in_(["4", "4/A"]) & (News.category == "routine")
+            )
+        query = query.where(cat_cond)
 
     if explicit_tickers:
         query = query.where(News.asset.in_(explicit_tickers))
 
     type_filters = [t.lower() for t in _parse_csv(types)]
-    fetch_limit = MAX_SEC_LIMIT if type_filters else safe_limit
+    fetch_limit = MAX_SEC_LIMIT if (type_filters or (cat_list and "insider" in cat_list)) else safe_limit
     rows = list(query.order_by(News.published_at.desc()).limit(fetch_limit).dicts())
 
     if type_filters:
@@ -254,32 +285,55 @@ def fetch_and_store_sec_news(
             if any(tf in (r.get("news_type") or "").lower() or tf == (r.get("form_type") or "").lower() for tf in type_filters)
         ][:safe_limit]
 
-    parsed_form4_fetches = 0
+    from .news_service import resolve_news_tz
+
+    form4_candidates: List[Dict[str, Any]] = []
     for row in rows:
+        row["tz"] = resolve_news_tz(row.get("market"), row.get("tz"))
         row["in_watchlist"] = normalize_us_ticker(row.get("asset") or "") in watch_set
         row["provento"] = None
         row["insider"] = None
         row["linked_adr"] = get_linked_counterpart(row.get("asset") or "", "US")
+        if row.get("form_type") in ("4", "4/A") and row.get("cik") and row.get("accession") and len(form4_candidates) < 12:
+            form4_candidates.append(row)
 
-        if row.get("form_type") in ("4", "4/A") and row.get("cik") and row.get("accession") and parsed_form4_fetches < 12:
-            trades = get_or_fetch_form4_trades(
-                cik=row["cik"],
-                ticker=row.get("asset") or "",
-                accession=row["accession"],
-                link=row.get("link") or "",
-            )
-            parsed_form4_fetches += 1
-            sig = summarize_form4_signal(trades)
-            if sig:
-                row["insider"] = sig
-                if sig["action"] == "BUY":
-                    row["category"] = "insider"
-                    if row.get("id"):
-                        News.update(category="insider").where(News.id == row["id"]).execute()
-                elif sig["action"] == "LARGE_SELL":
-                    row["category"] = "insider"
-                    if row.get("id"):
-                        News.update(category="insider").where(News.id == row["id"]).execute()
+    trades_by_accession: Dict[str, List[Dict[str, Any]]] = {}
+    if form4_candidates:
+        workers = min(4, len(form4_candidates))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as executor:
+            fut_map = {
+                executor.submit(
+                    get_or_fetch_form4_trades,
+                    row["cik"],
+                    row.get("asset") or "",
+                    row["accession"],
+                    row.get("link") or "",
+                ): row["accession"]
+                for row in form4_candidates
+            }
+            for fut in concurrent.futures.as_completed(fut_map):
+                acc = fut_map[fut]
+                try:
+                    trades_by_accession[acc] = fut.result() or []
+                except Exception as e:
+                    logger.debug("Form 4 worker failed for %s: %s", acc, e)
+
+    promote_ids: List[int] = []
+    for row in form4_candidates:
+        trades = trades_by_accession.get(row["accession"]) or []
+        sig = summarize_form4_signal(trades)
+        if sig:
+            row["insider"] = sig
+            if sig["action"] in ("BUY", "LARGE_SELL"):
+                row["category"] = "insider"
+                if row.get("id"):
+                    promote_ids.append(row["id"])
+
+    if promote_ids:
+        News.update(category="insider").where(News.id.in_(promote_ids)).execute()
+
+    if cat_list and "insider" in cat_list:
+        rows = [r for r in rows if (r.get("category") or "other") in cat_list][:safe_limit]
 
     _attach_us_metrics(rows)
     if include_reaction:

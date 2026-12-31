@@ -12,10 +12,10 @@ async def test_read_root(async_client: AsyncClient):
 async def test_get_stocks_mocked(async_client: AsyncClient):
     with patch('app.api.routes.fetch_stock_metrics') as mock_fetch:
         mock_fetch.return_value = {
-            "ticker": "MOCK3.SA", 
+            "ticker": "MOCK3.SA",
             "price": 10.0,
             "p_fcf": 2.0, "pe": 4.0, "eps": 2.5, "debt_ebit": 1.0,
-            "roic": 10.0, "roe": 15.0, "net_margin": 12.0, "peg": 0.5, 
+            "roic": 10.0, "roe": 15.0, "net_margin": 12.0, "peg": 0.5,
             "dividend_yield": 8.0, "p_vpa": 1.2
         }
         response = await async_client.get("/api/stocks/br?tickers=MOCK3", timeout=10.0)

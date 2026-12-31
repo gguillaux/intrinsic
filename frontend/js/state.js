@@ -29,11 +29,14 @@ export const state = {
     // Temporary in-memory index view per tab (resets on reload; never touches localStorage)
     tempIndexOverride: { 'br-stocks': null, 'br-fiis': null, 'us-stocks': null, 'us-reits': null },
     hideMreits: localStorage.getItem('us_reits_hide_mreits') === 'true',
-    // Embedded AI Analyst chat state
-    chatOpen: localStorage.getItem('ai_chat_open') === 'true',
-    chatPinnedTickers: [],
-    lastValuations: {},
-    currentExplorerIndex: null,
+    sectorRankMode: localStorage.getItem('stocks_sector_rank') === 'true',
+    stockStrategy: localStorage.getItem('stocks_strategy') || 'default',
+    dvSafeOnly: localStorage.getItem('stocks_dv_safe_only') === 'true',
+    fiiTypeFilter: 'all',
+    // Owned portfolio & active/watching journal thesis badges
+    portfolioTickers: new Set(),
+    journalTickers: new Set(),
+    selectedCompareTickers: new Set(),
     // News state
     currentNewsMarket: localStorage.getItem('news_market') || 'BR',
     newsWatchOnly: localStorage.getItem('news_watch_only') === 'true',
@@ -54,10 +57,12 @@ export const callbacks = {
     getFilteredData: () => [],
     applyViewMode: () => {},
     openValuationModal: () => {},
+    openAuditModal: () => {},
+    openCompareModal: () => {},
+    openJournalWithTicker: () => {},
     openTickerDrawer: () => {},
     loadIndexExplorer: () => {},
-    openChatWithTicker: () => {},
-    notifyChatContextChanged: () => {},
+    refreshUserBadges: async () => {},
 };
 
 export function initDom() {
@@ -94,6 +99,13 @@ export function initDom() {
         newsAlertsBtn: document.getElementById('news-alerts-btn'),
         themeToggleBtn: document.getElementById('theme-toggle-btn'),
         hideMreitsToggle: document.getElementById('hide-mreits-toggle'),
+        sectorRankToggle: document.getElementById('sector-rank-toggle'),
+        strategySelect: document.getElementById('strategy-select'),
+        dvSafeOnlyToggle: document.getElementById('dv-safe-only-toggle'),
+        scannerOpenBtn: document.getElementById('scanner-open-btn'),
+        fiiTypeBar: document.getElementById('fii-type-bar'),
+        portfolioBtn: document.getElementById('portfolio-btn'),
+        journalBtn: document.getElementById('journal-btn'),
         viewToggleBtn: document.getElementById('view-toggle-btn'),
         valuationGrid: document.getElementById('valuation-grid'),
         manualAssetsSection: document.getElementById('manual-assets-section'),
@@ -103,7 +115,9 @@ export function initDom() {
         indexOverrideBanner: document.getElementById('index-override-banner'),
         indexOverrideText: document.getElementById('index-override-text'),
         indexOverrideResetBtn: document.getElementById('index-override-reset-btn'),
-        aiChatToggleBtn: document.getElementById('ai-chat-toggle-btn'),
-        aiChatDrawer: document.getElementById('ai-chat-drawer'),
+        tableStatusBar: document.getElementById('table-status-bar'),
+        tableStatusText: document.getElementById('table-status-text'),
+        clearFiltersBtn: document.getElementById('clear-filters-btn'),
+        compareOpenBtn: document.getElementById('compare-open-btn'),
     });
 }

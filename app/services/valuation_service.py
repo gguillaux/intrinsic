@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional, Tuple
 import yfinance as yf
 
 from ..config import DEFAULT_NTNB_RATE, DEFAULT_SPREAD
-from ..domain.calculations import is_financial_institution
+from ..domain.calculations import is_br_fii, is_financial_institution
 from ..domain.valuation_engine import (
     compute_cost_of_equity,
     compute_dcf_valuation,
@@ -26,7 +26,7 @@ from ..domain.valuation_engine import (
     compute_wacc,
 )
 from ..providers.bcb_provider import get_macro_rates
-from ..providers.yfinance_provider import get_fx_rate, resolve_price
+from ..providers.yfinance_provider import get_fx_rate, get_us_treasury_10y, resolve_price
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +35,20 @@ _US_ERP_DEFAULT = 0.055  # Equity Risk Premium (5.5%)
 _BR_ERP_DEFAULT = 0.055  # Equity Risk Premium over BRL risk-free
 
 _VALUATION_TTL_SECONDS = 1800.0  # 30 minutes
+_VALUATION_CACHE_MAX = 256
 _VALUATION_CACHE: Dict[Tuple[Any, ...], Tuple[Dict[str, Any], float]] = {}
 _VALUATION_LOCK = threading.Lock()
+
+
+def _prune_valuation_cache(now: float) -> None:
+    expired = [k for k, (_, ts) in _VALUATION_CACHE.items() if (now - ts) >= _VALUATION_TTL_SECONDS]
+    for k in expired:
+        _VALUATION_CACHE.pop(k, None)
+    if len(_VALUATION_CACHE) >= _VALUATION_CACHE_MAX:
+        overflow = len(_VALUATION_CACHE) - _VALUATION_CACHE_MAX + 1
+        oldest = sorted(_VALUATION_CACHE.keys(), key=lambda k: _VALUATION_CACHE[k][1])[:overflow]
+        for k in oldest:
+            _VALUATION_CACHE.pop(k, None)
 
 
 def reset_valuation_cache() -> None:
@@ -47,32 +59,73 @@ def reset_valuation_cache() -> None:
 
 def _is_fii_or_reit(ticker: str, info: Dict[str, Any]) -> bool:
     t = ticker.upper()
-    if t.endswith("11.SA"):
-        return True
+    if t.endswith(".SA"):
+        return is_br_fii(t, info=info)
     ind = (info.get("industry") or "").lower()
     sec = (info.get("sector") or "").lower()
     quote_type = (info.get("quoteType") or "").lower()
-    if "reit" in ind or "real estate" in sec and "reit" in (info.get("longName") or "").lower():
-        return True
     if quote_type == "etf":
         return False
+    if "reit" in ind or ("real estate" in sec and "reit" in (info.get("longName") or "").lower()):
+        return True
     return "reit" in ind
 
 
-def _extract_normalized_fcf(yf_ticker: yf.Ticker, fx_rate: float) -> Optional[float]:
-    """Computes average of up to 3 most recent positive annual FCFs (normalized to trading currency)."""
+def _extract_normalized_fcff(
+    yf_ticker: yf.Ticker,
+    fx_rate: float,
+    tax_rate: float = 0.25,
+) -> Optional[float]:
+    """
+    Computes average of up to 3 most recent positive annual unlevered FCFF values:
+        FCFF = (OCF - CapEx) + |Interest Expense| * (1 - tax_rate)
+    Normalized to trading currency via `fx_rate`.
+    """
     try:
         cf = getattr(yf_ticker, "cashflow", None)
-        if cf is not None and hasattr(cf, "index") and "Free Cash Flow" in cf.index:
-            vals = [float(v) for v in cf.loc["Free Cash Flow"].dropna().iloc[:3].values]
-            pos = [v for v in vals if v > 0]
-            if pos:
-                return (sum(pos) / len(pos)) * fx_rate
-            if vals:
-                return vals[0] * fx_rate
+        if cf is None or not hasattr(cf, "index") or "Free Cash Flow" not in cf.index:
+            return None
+        fcf_series = cf.loc["Free Cash Flow"].dropna().iloc[:3]
+        if fcf_series.empty:
+            return None
+
+        fin = getattr(yf_ticker, "financials", None)
+        int_series = None
+        if fin is not None and hasattr(fin, "index") and "Interest Expense" in fin.index:
+            int_series = fin.loc["Interest Expense"].dropna()
+
+        eff_tax = tax_rate if 0.0 <= tax_rate <= 0.60 else 0.25
+        vals = []
+        for col, raw_fcf in fcf_series.items():
+            fcff = float(raw_fcf)
+            if int_series is not None and col in int_series.index:
+                fcff += abs(float(int_series[col])) * (1.0 - eff_tax)
+            elif int_series is not None and len(int_series) > 0:
+                fcff += abs(float(int_series.iloc[0])) * (1.0 - eff_tax)
+            vals.append(fcff)
+
+        if vals:
+            # True arithmetic average including negative cash-burn years (no cherry-picking)
+            return (sum(vals) / len(vals)) * fx_rate
     except Exception as e:
-        logger.debug("Annual FCF extraction failed: %s", e)
+        logger.debug("Annual FCFF extraction failed: %s", e)
     return None
+
+
+def _extract_normalized_fcf(yf_ticker: yf.Ticker, fx_rate: float) -> Optional[float]:
+    return _extract_normalized_fcff(yf_ticker, fx_rate=fx_rate)
+
+
+def _extract_minority_interest(yf_ticker: yf.Ticker, fx_rate: float) -> float:
+    try:
+        bs = getattr(yf_ticker, "balance_sheet", None)
+        if bs is not None and hasattr(bs, "index") and "Minority Interest" in bs.index:
+            vals = bs.loc["Minority Interest"].dropna()
+            if len(vals) > 0:
+                return max(0.0, float(vals.iloc[0]) * fx_rate)
+    except Exception as e:
+        logger.debug("Minority interest extraction failed: %s", e)
+    return 0.0
 
 
 def _extract_trailing_dps(yf_ticker: yf.Ticker, info: Dict[str, Any], price: float) -> Optional[float]:
@@ -91,9 +144,8 @@ def _extract_trailing_dps(yf_ticker: yf.Ticker, info: Dict[str, Any], price: flo
         pass
     dy = info.get("dividendYield")
     if dy is not None and float(dy) > 0 and price > 0:
-        # yfinance returns dividendYield as percentage (e.g. 8.5) or decimal (0.085)
-        dy_f = float(dy)
-        dy_dec = dy_f / 100.0 if dy_f > 0.5 else dy_f
+        # yfinance returns dividendYield as percentage (e.g. 8.5 for 8.5%, 0.45 for 0.45%)
+        dy_dec = float(dy) / 100.0
         return price * dy_dec
     return None
 
@@ -120,6 +172,10 @@ def evaluate_ticker(
     wacc_override: Optional[float] = None,
     growth_override: Optional[float] = None,
     terminal_g_override: Optional[float] = None,
+    ntnb_override: Optional[float] = None,
+    spread_override: Optional[float] = None,
+    selic_override: Optional[float] = None,
+    ipca_override: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Runs a live intrinsic valuation for any BR (.SA) or US ticker.
@@ -127,7 +183,10 @@ def evaluate_ticker(
     """
     symbol = ticker.strip().upper()
     chosen_param = (model or "auto").strip().lower()
-    cache_key = (symbol, chosen_param, wacc_override, growth_override, terminal_g_override)
+    cache_key = (
+        symbol, chosen_param, wacc_override, growth_override, terminal_g_override,
+        ntnb_override, spread_override, selic_override, ipca_override,
+    )
     now = time.monotonic()
     with _VALUATION_LOCK:
         cached = _VALUATION_CACHE.get(cache_key)
@@ -156,20 +215,33 @@ def evaluate_ticker(
     # Macro inputs
     macro = get_macro_rates() if is_br else None
     if is_br:
-        selic_pct = float(macro["selic"]) if macro and macro.get("selic") else 14.25
+        if selic_override is not None:
+            selic_pct = float(selic_override)
+            rf_source = "Custom Selic"
+        elif macro and macro.get("selic"):
+            selic_pct = float(macro["selic"])
+            rf_source = "BCB Selic" if not macro.get("is_fallback") else "Default Selic"
+        else:
+            selic_pct = 14.25
+            rf_source = "Default Selic"
         rf = selic_pct / 100.0
-        default_term_g = 0.045
+        eff_ipca = ipca_override if ipca_override is not None else (macro.get("ipca_12m") if macro else None)
+        default_term_g = (
+            round(max(0.03, min(float(eff_ipca) / 100.0, 0.065)), 4)
+            if eff_ipca is not None
+            else 0.045
+        )
         statutory_tax = 0.34
         macro_meta = {
             "rf_pct": round(rf * 100.0, 2),
-            "rf_source": "BCB Selic" if (macro and not macro.get("is_fallback")) else "Default Selic",
+            "rf_source": rf_source,
             "as_of": macro.get("as_of") if macro else None,
         }
     else:
-        rf = _US_RF_DEFAULT
+        rf, rf_source = get_us_treasury_10y(default=_US_RF_DEFAULT)
         default_term_g = 0.025
         statutory_tax = 0.21
-        macro_meta = {"rf_pct": round(rf * 100.0, 2), "rf_source": "US 10Y baseline", "as_of": None}
+        macro_meta = {"rf_pct": round(rf * 100.0, 2), "rf_source": rf_source, "as_of": None}
 
     beta = info.get("beta")
     ke = compute_cost_of_equity(rf=rf, beta=beta, erp=_BR_ERP_DEFAULT if is_br else _US_ERP_DEFAULT)
@@ -179,11 +251,15 @@ def evaluate_ticker(
     total_cash = float(info.get("totalCash") or 0.0) * fx_rate
     net_debt = total_debt - total_cash
     shares = float(
-        info.get("sharesOutstanding")
+        info.get("impliedSharesOutstanding")
+        or info.get("sharesOutstanding")
         or getattr(fast_info, "shares", None)
-        or info.get("impliedSharesOutstanding")
         or 0.0
     )
+    # Guard against B3 ON/PN/Unit single-class share count distortions
+    if market_cap > 0 and float(price) > 0:
+        if shares <= 0 or abs((shares * float(price)) / market_cap - 1.0) > 0.15:
+            shares = market_cap / float(price)
     eps = info.get("trailingEps")
     bvps = info.get("bookValue")
     if bvps is not None:
@@ -203,7 +279,9 @@ def evaluate_ticker(
     if chosen == "ddm":
         if not dps or dps <= 0:
             raise ValueError(f"No positive trailing dividend found for {symbol} (required for DDM).")
-        default_r = ((DEFAULT_NTNB_RATE + DEFAULT_SPREAD) / 100.0) if is_br else ke
+        eff_ntnb = float(ntnb_override) if ntnb_override is not None else DEFAULT_NTNB_RATE
+        eff_spread = float(spread_override) if spread_override is not None else DEFAULT_SPREAD
+        default_r = ((eff_ntnb + eff_spread) / 100.0) if is_br else ke
         r = (wacc_override / 100.0) if wacc_override is not None else default_r
         g = (growth_override / 100.0) if growth_override is not None else (0.02 if is_br else 0.025)
         res = compute_ddm_valuation(
@@ -235,7 +313,7 @@ def evaluate_ticker(
             currency=currency,
         )
     else:
-        base_fcf = _extract_normalized_fcf(yf_ticker, fx_rate)
+        base_fcf = _extract_normalized_fcff(yf_ticker, fx_rate=fx_rate, tax_rate=statutory_tax)
         if base_fcf is None or base_fcf <= 0:
             raise ValueError(
                 f"Normalized Free Cash Flow is missing or negative for {symbol}. Try model=justified_pb or model=ddm."
@@ -243,6 +321,7 @@ def evaluate_ticker(
         if shares <= 0 and market_cap > 0:
             shares = market_cap / float(price)
 
+        minority_interest = _extract_minority_interest(yf_ticker, fx_rate)
         kd = _estimate_kd(yf_ticker, total_debt, rf)
         default_wacc = compute_wacc(ke, kd, statutory_tax, market_cap, total_debt)
         rev_g = info.get("revenueGrowth")
@@ -263,6 +342,7 @@ def evaluate_ticker(
             wacc=wacc,
             growth_rate=growth,
             terminal_growth=term_g,
+            minority_interest=minority_interest,
             eps=eps,
             bvps=bvps,
             dps=dps,
@@ -274,5 +354,6 @@ def evaluate_ticker(
     res["industry"] = info.get("industry")
     res["macro"] = macro_meta
     with _VALUATION_LOCK:
+        _prune_valuation_cache(time.monotonic())
         _VALUATION_CACHE[cache_key] = (res, time.monotonic())
     return dict(res)

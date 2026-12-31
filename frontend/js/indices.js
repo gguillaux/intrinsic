@@ -3,7 +3,7 @@
  * weight doughnut, non-destructive tab loader, and opt-in Settings append.
  */
 import { API_BASE, callbacks, dom, state } from './state.js';
-import { escapeHTML } from './utils.js';
+import { escapeHTML, getAdminHeaders } from './utils.js';
 
 export function initIndicesExplorer() {
 // --- Market Indices Explorer (BR & US: Non-Destructive Tab Loader + Opt-In Add) ---
@@ -325,19 +325,14 @@ async function loadIndexExplorer(indexName, forceRefresh = false) {
 
     try {
         const url = `${API_BASE}/indices/${encodeURIComponent(idx)}${forceRefresh ? '?refresh=true' : ''}`;
-        const resp = await fetch(url);
+        const resp = await fetch(url, {
+            headers: forceRefresh ? { ...getAdminHeaders() } : {},
+        });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
 
         idxState.targetTab = data.target_tab || (idx === 'IFIX' ? 'br-fiis' : 'br-stocks');
         idxState.constituents = data.constituents || [];
-        state.currentExplorerIndex = {
-            index: idxState.index,
-            market: idxState.market,
-            targetTab: idxState.targetTab,
-            constituents: idxState.constituents,
-        };
-        callbacks.notifyChatContextChanged();
 
         const tabLabel = _labelForTargetTab(idxState.targetTab);
         const capNote = (data.market === 'US' && data.count > 100) ? `Top 100 of ${idx}` : idx;

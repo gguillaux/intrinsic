@@ -5,20 +5,23 @@ import time
 import concurrent.futures
 from typing import Dict, Any, List, Optional
 
-from ..models import ParsedMetricsCache
+from ..database import db
+from ..models import MetricSnapshot, ParsedMetricsCache
 from ..config import DEFAULT_CACHE_HOURS
 from ..domain.models import StockMetrics
 from ..providers import (
     MetricsProvider,
     YFinanceProvider,
     FundamentusProvider,
-    get_session as _get_session_impl,
-    update_cache_expiration as _update_cache_expiration_impl,
     populate_fundamentals,
     compute_ttm_fcf as _compute_ttm_fcf_impl,
 )
+from .news_enrichment import invalidate_metrics_lookup_cache
+from .sec_news_service import invalidate_us_metrics_cache
 
 logger = logging.getLogger(__name__)
+
+METRICS_SCHEMA_VERSION = 3
 
 _cache_hours: int = DEFAULT_CACHE_HOURS
 _providers: List[MetricsProvider] = [
@@ -38,16 +41,14 @@ def register_provider(provider: MetricsProvider) -> None:
 
 
 # Backward compatibility aliases
-_get_session = _get_session_impl
 _populate_yfinance_fundamentals = populate_fundamentals
 _compute_ttm_fcf = _compute_ttm_fcf_impl
 
 
 def update_cache_expiration(hours: int) -> None:
-    """Updates HTTP session cache and local service cache hours."""
+    """Updates local service cache expiration hours."""
     global _cache_hours
     _cache_hours = hours
-    _update_cache_expiration_impl(hours)
 
 
 def _get_cache_hours() -> int:
@@ -64,7 +65,15 @@ def _init_empty_metrics(ticker: str) -> Dict[str, Any]:
 
 # --- Database Cache Helpers ---
 
-def _read_from_cache(ticker: str) -> Optional[Dict[str, Any]]:
+def _is_us_reit_cached(cached_data: Dict[str, Any]) -> bool:
+    return bool(
+        cached_data.get("_us_reit_enriched")
+        or cached_data.get("ffo_cota") is not None
+        or cached_data.get("segmento")
+    )
+
+
+def _read_from_cache(ticker: str, require_us_reit: bool = False) -> Optional[Dict[str, Any]]:
     """Reads parsed metrics from the database cache if still valid."""
     hours = _get_cache_hours()
     threshold = datetime.datetime.now() - datetime.timedelta(hours=hours)
@@ -74,6 +83,8 @@ def _read_from_cache(ticker: str) -> Optional[Dict[str, Any]]:
         try:
             cached_data = json.loads(cached_record.data)
             if _is_valid_data(cached_data):
+                if require_us_reit and not _is_us_reit_cached(cached_data):
+                    return None
                 return cached_data
             if cached_data.get("_error"):
                 # Negative cache hit — do not re-request dead/delisted tickers
@@ -83,7 +94,7 @@ def _read_from_cache(ticker: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def _read_many_from_cache(tickers: List[str]) -> Dict[str, Dict[str, Any]]:
+def _read_many_from_cache(tickers: List[str], require_us_reit: bool = False) -> Dict[str, Dict[str, Any]]:
     """Reads parsed metrics for multiple tickers in a single SQLite IN query."""
     if not tickers:
         return {}
@@ -98,7 +109,11 @@ def _read_many_from_cache(tickers: List[str]) -> Dict[str, Dict[str, Any]]:
         for rec in records:
             try:
                 cached_data = json.loads(rec.data)
-                if _is_valid_data(cached_data) or cached_data.get("_error"):
+                if _is_valid_data(cached_data):
+                    if require_us_reit and not _is_us_reit_cached(cached_data):
+                        continue
+                    results[rec.ticker] = cached_data
+                elif cached_data.get("_error"):
                     results[rec.ticker] = cached_data
             except Exception:
                 logger.debug("Failed to deserialize cache for %s, will re-fetch", rec.ticker)
@@ -112,24 +127,65 @@ def _write_to_cache(ticker: str, data: Dict[str, Any]) -> None:
     if not _is_valid_data(data):
         payload = {"ticker": ticker, "name": ticker, "_error": True}
     else:
-        payload = data
+        payload = dict(data)
+        payload["_schema_v"] = METRICS_SCHEMA_VERSION
     try:
-        ParsedMetricsCache.replace(
-            ticker=ticker,
-            data=json.dumps(payload),
-            last_updated=datetime.datetime.now()
-        ).execute()
+        with db.connection_context():
+            ParsedMetricsCache.replace(
+                ticker=ticker,
+                data=json.dumps(payload),
+                last_updated=datetime.datetime.now()
+            ).execute()
+            if _is_valid_data(data):
+                MetricSnapshot.replace(
+                    ticker=ticker,
+                    snap_date=datetime.date.today().isoformat(),
+                    price=data.get("price"),
+                    pe=data.get("pe"),
+                    p_vpa=data.get("p_vpa"),
+                    dividend_yield=data.get("dividend_yield"),
+                    ffo_yield=data.get("ffo_yield"),
+                    final_rank=data.get("final_rank"),
+                ).execute()
+        invalidate_metrics_lookup_cache()
+        invalidate_us_metrics_cache()
     except Exception as e:
         logger.error("Cache save failed for %s: %s", ticker, e)
 
 
+def update_snapshot_ranks(items: List[Dict[str, Any]]) -> None:
+    """Batch-updates today's `MetricSnapshot.final_rank` after cross-sectional ranking runs."""
+    updates = [
+        (float(it["final_rank"]), str(it["ticker"]), datetime.date.today().isoformat())
+        for it in items
+        if it.get("ticker") and it.get("final_rank") is not None
+    ]
+    if not updates:
+        return
+    try:
+        with db.connection_context():
+            with db.atomic():
+                conn = db.connection()
+                conn.executemany(
+                    "UPDATE metricsnapshot SET final_rank = ? WHERE ticker = ? AND snap_date = ?",
+                    updates,
+                )
+    except Exception as e:
+        logger.debug("Snapshot rank update failed: %s", e)
+
+
 # --- Public API ---
 
-def fetch_stock_metrics(ticker: str, is_us_reit: bool = False) -> Dict[str, Any]:
+def fetch_stock_metrics(
+    ticker: str,
+    is_us_reit: bool = False,
+    force_refresh: bool = False,
+) -> Dict[str, Any]:
     """Fetches stock metrics by chaining registered providers in priority order."""
-    cached = _read_from_cache(ticker)
-    if cached:
-        return cached
+    if not force_refresh:
+        cached = _read_from_cache(ticker, require_us_reit=is_us_reit)
+        if cached:
+            return cached
 
     start = time.monotonic()
     data = _init_empty_metrics(ticker)
@@ -138,6 +194,9 @@ def fetch_stock_metrics(ticker: str, is_us_reit: bool = False) -> Dict[str, Any]
             provider.fetch_stock(ticker, data, is_us_reit=is_us_reit)
         except Exception as e:
             logger.warning("Provider %s failed for stock %s: %s", provider.name, ticker, e)
+
+    if is_us_reit and _is_valid_data(data):
+        data["_us_reit_enriched"] = True
 
     _write_to_cache(ticker, data)
     elapsed = time.monotonic() - start
@@ -176,7 +235,7 @@ def fetch_many_stocks(
         return []
 
     fn = fetch_fn or fetch_stock_metrics
-    results_map: Dict[str, Dict[str, Any]] = _read_many_from_cache(tickers)
+    results_map: Dict[str, Dict[str, Any]] = _read_many_from_cache(tickers, require_us_reit=is_us_reit)
     uncached: List[str] = [t for t in tickers if t not in results_map]
 
     if uncached:

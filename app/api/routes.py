@@ -1,12 +1,11 @@
 import datetime
 import hmac
-import json
 import logging
 import os
 import re
 from typing import Any, Dict, List, Literal, Optional
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ..services.data_service import (
@@ -15,8 +14,16 @@ from ..services.data_service import (
     fetch_many_stocks,
     fetch_many_reits,
     update_cache_expiration,
+    update_snapshot_ranks,
 )
-from ..domain.calculations import calculate_ranking, enrich_fii_metrics, apply_magic_formula
+from ..domain.calculations import (
+    apply_deep_value_ranking,
+    calculate_ranking,
+    calculate_sector_ranking,
+    enrich_fii_metrics,
+    apply_magic_formula,
+    is_br_fii,
+)
 from ..providers.bcb_provider import get_macro_rates
 from ..services.index_service import fetch_and_store_indices, get_index_composition
 from ..services.us_index_service import US_INDEX_REGISTRY, get_us_index_composition, is_us_index
@@ -25,22 +32,31 @@ from ..services.news_service import (
     get_ticker_news_history,
     get_watchlist_tickers,
 )
-from ..services.proventos_service import get_proventos_calendar, get_us_dividends_calendar
-from ..services.sec_news_service import fetch_and_store_sec_news
-from ..services.valuation_service import evaluate_ticker, reset_valuation_cache
-from ..services.chat_service import (
-    MAX_CONTEXT_PAYLOAD_BYTES,
-    build_oauth_authorize_url,
-    complete_oauth_callback,
-    list_providers,
-    refresh_google_oauth_token,
-    render_oauth_popup_html,
-    resolve_api_key,
-    resolve_oauth_callback_url,
-    stream_chat_completion,
-    verify_provider_connection,
+from ..services.news_enrichment import invalidate_metrics_lookup_cache
+from ..services.portfolio_service import (
+    delete_position,
+    get_portfolio_summary,
+    get_ticker_metric_history,
+    upsert_position,
 )
-from ..models import ParsedMetricsCache
+from ..services.scanner_service import (
+    get_scan_status,
+    query_cached_deep_value,
+    start_scan,
+)
+from ..services.journal_service import (
+    create_or_update_thesis,
+    delete_thesis,
+    list_theses,
+)
+from ..services.proventos_service import (
+    get_proventos_calendar,
+    get_us_dividends_calendar,
+    reset_us_dividends_cache,
+)
+from ..services.sec_news_service import fetch_and_store_sec_news, invalidate_us_metrics_cache
+from ..services.valuation_service import evaluate_ticker, reset_valuation_cache
+from ..models import ParsedMetricsCache, PortfolioPosition, ThesisEntry
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,20 +84,33 @@ def get_valuation(
     wacc: Optional[float] = None,
     growth: Optional[float] = None,
     terminal_g: Optional[float] = None,
+    ntnb: Optional[float] = None,
+    spread: Optional[float] = None,
+    selic: Optional[float] = None,
+    ipca: Optional[float] = None,
 ):
     """
     Evaluates the intrinsic value of any BR (.SA) or US ticker using real
-    yfinance financials, live BCB macro rates, and auto-selected valuation
-    strategy (Two-Stage FCFF DCF, Justified P/B for banks, or Gordon DDM for FIIs/REITs).
+    yfinance financials, live BCB/Treasury macro rates, and auto-selected valuation
+    strategy (Two-Stage FCFF DCF + Reverse DCF, Justified P/B for banks, or Gordon DDM for FIIs/REITs).
     """
     try:
-        return evaluate_ticker(
-            ticker=ticker,
-            model=model,
-            wacc_override=wacc,
-            growth_override=growth,
-            terminal_g_override=terminal_g,
-        )
+        kwargs: Dict[str, Any] = {
+            "ticker": ticker,
+            "model": model,
+            "wacc_override": wacc,
+            "growth_override": growth,
+            "terminal_g_override": terminal_g,
+        }
+        if ntnb is not None:
+            kwargs["ntnb_override"] = ntnb
+        if spread is not None:
+            kwargs["spread_override"] = spread
+        if selic is not None:
+            kwargs["selic_override"] = selic
+        if ipca is not None:
+            kwargs["ipca_override"] = ipca
+        return evaluate_ticker(**kwargs)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception as e:
@@ -105,22 +134,37 @@ def parse_tickers(tickers: Optional[str]) -> List[str]:
     return result
 
 @router.get("/stocks/br")
-def get_br_stocks(tickers: Optional[str] = None, index: Optional[str] = "IBOV"):
+def get_br_stocks(
+    tickers: Optional[str] = None,
+    index: Optional[str] = "IBOV",
+    strategy: str = "deep_value",
+):
     asset_list = parse_tickers(tickers)
     if not asset_list and index:
         composition = get_index_composition(index)
         asset_list = [c["ticker"] for c in composition]
-    
+
     if not asset_list:
         asset_list = ["VALE3.SA", "PETR4.SA", "ITUB4.SA"] # Default fallback
-        
+
     formatted = [t if t.endswith(".SA") else f"{t}.SA" for t in asset_list]
     results = fetch_many_stocks(formatted, is_us_reit=False, fetch_fn=fetch_stock_metrics)
     apply_magic_formula(results)
-    return calculate_ranking(results, 'stock')
+    ranked = calculate_ranking(results, 'stock')
+    update_snapshot_ranks(ranked)
+    calculate_sector_ranking(ranked, 'stock')
+    return apply_deep_value_ranking(
+        ranked,
+        strategy=strategy if strategy in ("acquirer", "quality_value") else "deep_value",
+    )
 
 @router.get("/stocks/us")
-def get_us_stocks(tickers: Optional[str] = None, index: Optional[str] = None, top: int = 100):
+def get_us_stocks(
+    tickers: Optional[str] = None,
+    index: Optional[str] = None,
+    top: int = 100,
+    strategy: str = "deep_value",
+):
     asset_list = parse_tickers(tickers)
     if not asset_list and index and is_us_index(index):
         comp = get_us_index_composition(index)
@@ -131,7 +175,13 @@ def get_us_stocks(tickers: Optional[str] = None, index: Optional[str] = None, to
 
     results = fetch_many_stocks(asset_list, is_us_reit=False, fetch_fn=fetch_stock_metrics)
     apply_magic_formula(results)
-    return calculate_ranking(results, 'stock')
+    ranked = calculate_ranking(results, 'stock')
+    update_snapshot_ranks(ranked)
+    calculate_sector_ranking(ranked, 'stock')
+    return apply_deep_value_ranking(
+        ranked,
+        strategy=strategy if strategy in ("acquirer", "quality_value") else "deep_value",
+    )
 
 @router.get("/macro")
 def get_macro():
@@ -197,7 +247,9 @@ def get_br_fiis(
     effective_selic = selic if selic is not None else get_macro_rates()["selic"]
     formatted = [t if t.endswith(".SA") else f"{t}.SA" for t in asset_list]
     results = fetch_many_reits(formatted, fetch_fn=fetch_reit_metrics)
-    return enrich_fii_metrics(results, ntnb_rate=ntnb, spread=spread, selic_rate=effective_selic)
+    ranked = enrich_fii_metrics(results, ntnb_rate=ntnb, spread=spread, selic_rate=effective_selic)
+    update_snapshot_ranks(ranked)
+    return ranked
 
 @router.get("/reits/us")
 def get_us_reits(tickers: Optional[str] = None, index: Optional[str] = None, top: int = 100):
@@ -210,8 +262,9 @@ def get_us_reits(tickers: Optional[str] = None, index: Optional[str] = None, top
         asset_list = ["O", "AMT", "PLD"]
 
     results = fetch_many_stocks(asset_list, is_us_reit=True, fetch_fn=fetch_stock_metrics)
-    apply_magic_formula(results)
-    return calculate_ranking(results, 'us_reit')
+    ranked = calculate_ranking(results, 'us_reit')
+    update_snapshot_ranks(ranked)
+    return ranked
 
 @router.get("/news")
 def get_news(
@@ -315,7 +368,11 @@ def get_news_proventos_calendar(
         us_tickers = [t.strip().upper() for t in (watch or "").split(",") if t.strip()]
         if not us_tickers:
             us_tickers = list(DEFAULT_US_STOCKS) + list(DEFAULT_US_REITS)
-        return get_us_dividends_calendar(tickers=us_tickers, days_back=max(days_back, 90))
+        return get_us_dividends_calendar(
+            tickers=us_tickers,
+            days_back=max(days_back, 90),
+            force_refresh=refresh,
+        )
     tickers = get_watchlist_tickers(watch=watch, index=index)
     return get_proventos_calendar(tickers=tickers, days_back=days_back, force_refresh=refresh)
 
@@ -352,8 +409,8 @@ def enrich_news_tickers(req: NewsEnrichRequest):
         if cleaned:
             fetch_many_stocks(cleaned, is_us_reit=False, fetch_fn=fetch_stock_metrics)
     else:
-        fiis = [t for t in cleaned if t[:-3].endswith("11")]
-        stocks = [t for t in cleaned if not t[:-3].endswith("11")]
+        fiis = [t for t in cleaned if is_br_fii(t)]
+        stocks = [t for t in cleaned if not is_br_fii(t)]
         if stocks:
             fetch_many_stocks(stocks, is_us_reit=False, fetch_fn=fetch_stock_metrics)
         if fiis:
@@ -373,7 +430,54 @@ def update_cache_config(req: CacheConfigRequest):
 def clear_cache():
     ParsedMetricsCache.delete().execute()
     reset_valuation_cache()
+    reset_us_dividends_cache()
+    invalidate_metrics_lookup_cache()
+    invalidate_us_metrics_cache()
     return {"status": "success", "message": "Cache cleared"}
+
+
+# --- Portfolio Mode & Daily Metric Snapshots ---
+
+class PortfolioPositionRequest(BaseModel):
+    ticker: str = Field(..., min_length=1, max_length=16)
+    quantity: float = Field(..., gt=0)
+    avg_price: float = Field(..., ge=0)
+    asset_class: Optional[Literal["br-stocks", "us-stocks", "br-fiis", "us-reits"]] = None
+
+
+@router.get("/portfolio")
+def get_portfolio():
+    """Returns consolidated portfolio positions, P&L, YoC, projected income, and allocations."""
+    return get_portfolio_summary()
+
+
+@router.post("/portfolio", dependencies=[Depends(require_admin_key)])
+def save_portfolio_position(req: PortfolioPositionRequest):
+    """Creates or updates a position in the local SQLite portfolio."""
+    try:
+        return upsert_position(
+            ticker=req.ticker,
+            quantity=req.quantity,
+            avg_price=req.avg_price,
+            asset_class=req.asset_class,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+
+
+@router.delete("/portfolio/{ticker}", dependencies=[Depends(require_admin_key)])
+def remove_portfolio_position(ticker: str):
+    """Deletes a portfolio position by ticker."""
+    removed = delete_position(ticker)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Position not found.")
+    return {"status": "deleted", "ticker": ticker.upper()}
+
+
+@router.get("/history/{ticker}")
+def get_metric_history(ticker: str, days: int = 180):
+    """Returns daily historical valuation snapshots for a ticker."""
+    return {"ticker": ticker.upper(), "snapshots": get_ticker_metric_history(ticker, days=days)}
 
 
 # --- Documentation Endpoint ---
@@ -389,137 +493,201 @@ def get_readme():
         return PlainTextResponse("README.md not found.", status_code=404)
 
 
-# --- AI Analyst Chat Endpoints ---
+# --- Deep Value Wide-Universe Scanner Endpoints ---
 
-class ChatMessage(BaseModel):
-    role: Literal["user", "assistant"]
-    content: str = Field(..., min_length=1, max_length=12000)
-
-
-class ChatRequest(BaseModel):
-    provider: str = Field(..., min_length=1, max_length=40)
-    model: Optional[str] = Field(default=None, max_length=120)
-    messages: List[ChatMessage] = Field(..., min_length=1, max_length=30)
-    context: Optional[Dict[str, Any]] = None
+class ScannerStartRequest(BaseModel):
+    market: str = "BR"
+    index: Optional[str] = None
+    force: bool = False
 
 
-class ChatVerifyRequest(BaseModel):
-    provider: str = Field(..., min_length=1, max_length=40)
-    model: Optional[str] = Field(default=None, max_length=120)
-
-
-@router.get("/chat/providers")
-def get_chat_providers():
-    """Return public descriptors for supported LLM providers."""
-    return {"providers": list_providers()}
-
-
-@router.post("/chat/verify")
-async def verify_chat_provider(
-    req: ChatVerifyRequest,
-    x_llm_key: Optional[str] = Header(default=None, alias="X-LLM-Key"),
-):
-    """Validate provider credentials against the official allowlisted endpoint."""
+@router.post("/scanner/start", dependencies=[Depends(require_admin_key)])
+def scanner_start(req: ScannerStartRequest):
+    """Starts a background scan over a B3 or US index universe (1 concurrent scan)."""
     try:
-        api_key = resolve_api_key(req.provider, x_llm_key)
+        return start_scan(market=req.market, index_name=req.index, force=req.force)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=401, detail=str(e))
-
-    try:
-        return await verify_provider_connection(req.provider, req.model, api_key)
-    except ValueError as e:
-        raise HTTPException(status_code=502, detail=str(e))
 
 
-class GoogleRefreshRequest(BaseModel):
-    refresh_token: str = Field(..., min_length=1, max_length=2048)
+@router.get("/scanner/status")
+def scanner_status():
+    """Returns progress and state of the wide-universe background scanner."""
+    return get_scan_status()
 
 
-@router.get("/chat/oauth/{provider}/start")
-def oauth_start(
-    provider: str,
-    request: Request,
-    origin: str = Query(..., min_length=1, max_length=200),
+@router.get("/scanner/results")
+def scanner_results(
+    market: str = "BR",
+    index: Optional[str] = None,
+    strategy: str = "deep_value",
+    only_passing: bool = False,
+    max_risk: Optional[str] = None,
+    min_fcf_ev: Optional[float] = None,
+    min_piotroski: Optional[int] = None,
+    min_adtv: Optional[float] = None,
+    min_quality_score: Optional[float] = None,
+    dedupe_classes: bool = True,
+    archetype: Optional[str] = None,
+    limit: int = 100,
 ):
-    """Redirect a native browser popup to GitHub (Copilot) or Google (Gemini) OAuth."""
-    callback_url = resolve_oauth_callback_url(
-        provider, str(request.url_for("oauth_callback", provider=provider))
-    )
-    try:
-        auth_url = build_oauth_authorize_url(provider, origin=origin, callback_url=callback_url)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except RuntimeError as e:
-        raise HTTPException(status_code=501, detail=str(e))
-    return RedirectResponse(auth_url, status_code=302)
-
-
-@router.post("/chat/oauth/gemini/refresh")
-async def oauth_gemini_refresh(req: GoogleRefreshRequest):
-    """Refresh an expired Google OAuth access token using its offline refresh_token."""
-    try:
-        return await refresh_google_oauth_token(req.refresh_token)
-    except RuntimeError as e:
-        raise HTTPException(status_code=501, detail=str(e))
-    except ValueError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-
-
-@router.get("/chat/oauth/{provider}/callback", name="oauth_callback")
-async def oauth_callback(
-    provider: str,
-    code: Optional[str] = None,
-    state: Optional[str] = None,
-    error: Optional[str] = None,
-):
-    """Handle OAuth redirect inside popup and post token safely back to opener."""
-    try:
-        origin, payload = await complete_oauth_callback(provider, code=code, state=state, error=error)
-    except ValueError as e:
-        return HTMLResponse(
-            f"<!DOCTYPE html><html><body style='background:#050505;color:#D94B2B;font-family:monospace;padding:2rem;'>"
-            f"<p>Authentication error: {e}</p></body></html>",
-            status_code=400,
-            headers={"Cache-Control": "no-store"},
-        )
-    return HTMLResponse(
-        render_oauth_popup_html(origin, payload),
-        headers={"Cache-Control": "no-store"},
+    """Queries all cached stock rows with Deep Value screening and risk filters."""
+    return query_cached_deep_value(
+        market=market,
+        index_name=index,
+        strategy=strategy,
+        only_passing=only_passing,
+        max_risk=max_risk,
+        min_fcf_ev=min_fcf_ev,
+        min_piotroski=min_piotroski,
+        min_adtv=min_adtv,
+        min_quality_score=min_quality_score,
+        dedupe_classes=dedupe_classes,
+        archetype=archetype,
+        limit=limit,
     )
 
 
-@router.post("/chat")
-async def chat_stream(
-    req: ChatRequest,
-    x_llm_key: Optional[str] = Header(default=None, alias="X-LLM-Key"),
-):
-    """Stream normalized SSE chat completions grounded in live Intrinsic context."""
+# --- Conviction Thesis Journal Endpoints ---
+
+class ThesisRequest(BaseModel):
+    id: Optional[int] = None
+    ticker: str = Field(..., min_length=1, max_length=20)
+    market: Optional[str] = None
+    status: str = "active"
+    entry_date: Optional[str] = None
+    entry_price: Optional[float] = None
+    target_price: Optional[float] = None
+    exit_price: Optional[float] = None
+    exit_date: Optional[str] = None
+    entry_fcf_ev: Optional[float] = None
+    entry_piotroski: Optional[int] = None
+    entry_risk_tier: Optional[str] = None
+    thesis: str = Field(default="", max_length=4000)
+    catalyst: str = Field(default="", max_length=2000)
+    kill_switches: str = Field(default="", max_length=2000)
+    outcome_notes: str = Field(default="", max_length=2000)
+
+
+@router.get("/journal")
+def journal_list(status: Optional[str] = None):
+    """Lists saved conviction theses enriched with live cached return and win-rate stats."""
+    return list_theses(status=status)
+
+
+@router.post("/journal", dependencies=[Depends(require_admin_key)])
+def journal_upsert(req: ThesisRequest):
+    """Creates or updates a Deep Value conviction thesis entry."""
     try:
-        api_key = resolve_api_key(req.provider, x_llm_key)
+        return create_or_update_thesis(req.model_dump(exclude_unset=True))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=401, detail=str(e))
 
-    if req.context is not None:
-        raw_ctx = json.dumps(req.context, ensure_ascii=False).encode("utf-8")
-        if len(raw_ctx) > MAX_CONTEXT_PAYLOAD_BYTES:
-            raise HTTPException(status_code=413, detail="Chat context payload too large.")
 
-    msg_dicts = [{"role": m.role, "content": m.content} for m in req.messages]
-    return StreamingResponse(
-        stream_chat_completion(
-            provider_id=req.provider,
-            model=req.model,
-            messages=msg_dicts,
-            context=req.context,
-            api_key=api_key,
-        ),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+@router.delete("/journal/{entry_id}", dependencies=[Depends(require_admin_key)])
+def journal_delete(entry_id: int):
+    """Deletes a conviction thesis entry by ID."""
+    if not delete_thesis(entry_id):
+        raise HTTPException(status_code=404, detail="Thesis entry not found.")
+    return {"deleted": True, "id": entry_id}
+
+
+# --- Local Backup & Restore Endpoints (Portfolio + Thesis Journal) ---
+
+class BackupRestoreRequest(BaseModel):
+    positions: List[Dict[str, Any]] = Field(default_factory=list)
+    theses: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+@router.get("/backup")
+def export_backup():
+    """Exports local SQLite portfolio positions and thesis journal entries as JSON."""
+    positions = [
+        {
+            "ticker": p.ticker,
+            "market": p.market,
+            "asset_class": p.asset_class,
+            "quantity": p.quantity,
+            "avg_price": p.avg_price,
+        }
+        for p in PortfolioPosition.select().order_by(PortfolioPosition.ticker.asc())
+    ]
+    theses = [
+        {
+            "ticker": t.ticker,
+            "market": t.market,
+            "status": t.status,
+            "entry_date": t.entry_date,
+            "entry_price": t.entry_price,
+            "target_price": t.target_price,
+            "exit_price": t.exit_price,
+            "exit_date": t.exit_date,
+            "entry_fcf_ev": t.entry_fcf_ev,
+            "entry_piotroski": t.entry_piotroski,
+            "entry_risk_tier": t.entry_risk_tier,
+            "thesis": t.thesis or "",
+            "catalyst": t.catalyst or "",
+            "kill_switches": t.kill_switches or "",
+            "outcome_notes": t.outcome_notes or "",
+        }
+        for t in ThesisEntry.select().order_by(ThesisEntry.id.asc())
+    ]
+    return {
+        "version": 1,
+        "exported_at": datetime.datetime.now().isoformat(),
+        "positions": positions,
+        "theses": theses,
+    }
+
+
+@router.post("/backup/restore", dependencies=[Depends(require_admin_key)])
+def restore_backup(req: BackupRestoreRequest):
+    """Restores portfolio positions (upsert) and thesis entries (deduplicated)."""
+    restored_positions = 0
+    for pos in req.positions:
+        try:
+            tk = pos.get("ticker")
+            qty = pos.get("quantity")
+            avg = pos.get("avg_price")
+            if tk and qty is not None and avg is not None:
+                upsert_position(
+                    ticker=str(tk),
+                    quantity=float(qty),
+                    avg_price=float(avg),
+                    asset_class=pos.get("asset_class"),
+                )
+                restored_positions += 1
+        except (ValueError, TypeError):
+            continue
+
+    existing_keys = {
+        (t.ticker.upper(), str(t.entry_date or ""), str(t.status or ""), str(t.thesis or ""))
+        for t in ThesisEntry.select()
+    }
+    restored_theses = 0
+    skipped_theses = 0
+    for th in req.theses:
+        try:
+            tk_raw = str(th.get("ticker") or "").strip().upper()
+            if not tk_raw:
+                continue
+            mkt = str(th.get("market") or "").strip().upper()
+            if mkt not in ("BR", "US"):
+                mkt = "BR" if (tk_raw.endswith(".SA") or (len(tk_raw) >= 5 and tk_raw[-1].isdigit())) else "US"
+            norm_tk = tk_raw if (mkt != "BR" or tk_raw.endswith(".SA")) else f"{tk_raw}.SA"
+            sig = (norm_tk, str(th.get("entry_date") or ""), str(th.get("status") or "active"), str(th.get("thesis") or ""))
+            if sig in existing_keys:
+                skipped_theses += 1
+                continue
+            payload = {k: v for k, v in th.items() if k != "id"}
+            create_or_update_thesis(payload)
+            existing_keys.add(sig)
+            restored_theses += 1
+        except (ValueError, TypeError):
+            continue
+
+    return {
+        "restored_positions": restored_positions,
+        "restored_theses": restored_theses,
+        "skipped_theses": skipped_theses,
+    }

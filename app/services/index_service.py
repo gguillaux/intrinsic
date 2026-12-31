@@ -7,6 +7,7 @@ SQLite (`IndexComposition`). Falls back gracefully to existing DB rows or a
 small default list if B3 is unreachable.
 """
 import base64
+import concurrent.futures
 import datetime
 import json
 import logging
@@ -109,6 +110,7 @@ def fetch_and_store_indices(force: bool = False) -> None:
     now = datetime.datetime.now()
     threshold = now - datetime.timedelta(hours=24)
 
+    stale_indices: List[str] = []
     for idx_name in B3_INDICES:
         if not force:
             latest = (
@@ -121,13 +123,24 @@ def fetch_and_store_indices(force: bool = False) -> None:
             # Refresh if stale OR if only the tiny legacy mock (< 10 rows) is present
             if latest and latest.last_updated >= threshold and existing_count >= 10:
                 continue
+        stale_indices.append(idx_name)
 
-        constituents: List[Tuple[str, float]] = []
-        try:
-            constituents = fetch_b3_index_from_api(idx_name)
-        except Exception as e:
-            logger.warning("B3 API fetch failed for index %s: %s", idx_name, e)
+    if not stale_indices:
+        return
 
+    fetched_map: Dict[str, List[Tuple[str, float]]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(stale_indices))) as executor:
+        future_to_idx = {executor.submit(fetch_b3_index_from_api, idx_name): idx_name for idx_name in stale_indices}
+        for fut in concurrent.futures.as_completed(future_to_idx):
+            idx_name = future_to_idx[fut]
+            try:
+                fetched_map[idx_name] = fut.result() or []
+            except Exception as e:
+                logger.warning("B3 API fetch failed for index %s: %s", idx_name, e)
+                fetched_map[idx_name] = []
+
+    for idx_name in stale_indices:
+        constituents = fetched_map.get(idx_name) or []
         if not constituents:
             # Keep existing DB rows if any; otherwise seed fallback
             if IndexComposition.select().where(IndexComposition.index_name == idx_name).count() > 0:

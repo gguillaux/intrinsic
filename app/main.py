@@ -11,7 +11,7 @@ from starlette.staticfiles import StaticFiles
 from .api import routes
 from .database import init_db, db
 from .services.index_service import fetch_and_store_indices
-from .services.news_service import fetch_and_store_news
+from .services.news_service import fetch_and_store_news, prune_old_routine_news
 
 # Configure structured logging for the entire application
 logging.basicConfig(
@@ -28,6 +28,9 @@ async def _startup_data_fetch():
     try:
         await loop.run_in_executor(None, fetch_and_store_indices)
         await loop.run_in_executor(None, fetch_and_store_news)
+        await loop.run_in_executor(None, prune_old_routine_news, 90)
+        await loop.run_in_executor(None, lambda: db.execute_sql("PRAGMA incremental_vacuum(200)"))
+        await loop.run_in_executor(None, lambda: db.execute_sql("PRAGMA wal_checkpoint(PASSIVE)"))
         logger.info("Startup background tasks completed.")
     except Exception as e:
         logger.error("Startup background fetch failed: %s", e)
@@ -37,10 +40,16 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Initializing database...")
     init_db()
-    asyncio.create_task(_startup_data_fetch())
+    startup_task = asyncio.create_task(_startup_data_fetch())
     logger.info("Application startup complete.")
     yield
     # Shutdown
+    if not startup_task.done():
+        startup_task.cancel()
+        try:
+            await startup_task
+        except asyncio.CancelledError:
+            pass
     logger.info("Closing database connection...")
     if not db.is_closed():
         db.close()
@@ -64,21 +73,7 @@ app.add_middleware(
 )
 
 
-class SSEAwareGZipMiddleware:
-    """Applies GZip compression except on SSE streaming chat endpoints."""
-
-    def __init__(self, app, minimum_size: int = 1000):
-        self.app = app
-        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
-
-    async def __call__(self, scope, receive, send):
-        if scope.get("type") == "http" and scope.get("path", "").startswith("/api/chat"):
-            await self.app(scope, receive, send)
-            return
-        await self.gzip_app(scope, receive, send)
-
-
-app.add_middleware(SSEAwareGZipMiddleware, minimum_size=1000)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 @app.middleware("http")

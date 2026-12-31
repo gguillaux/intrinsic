@@ -27,12 +27,12 @@ export function applyViewMode() {
 }
 
 // ---- FII Valuation Grid (P/VP, DY, DY CAGR, Sharpe) ----
-export function renderFiiValuationGrid(data) {
+function renderFiiValuationGrid(data) {
     if (!dom.valuationGrid) return;
 
     // Destroy previous Chart.js instances
-    donutChartInstances.forEach(c => c.destroy());
-    donutChartInstances = [];
+    state.gridChartInstances.forEach(c => c.destroy());
+    state.gridChartInstances = [];
 
     // Sort by P/VP ascending (lowest = best relative value)
     const sorted = [...data].sort((a, b) => {
@@ -67,24 +67,30 @@ export function renderFiiValuationGrid(data) {
         }
 
         let rankBadge = '';
-        if (item.final_rank) {
+        const useDv = state.stockStrategy && state.stockStrategy !== 'default' && item.dv_rank != null;
+        const shownRank = useDv ? item.dv_rank : item.final_rank;
+        if (shownRank) {
             let icon = '';
-            if (item.final_rank === 1) icon = '\uD83C\uDFC6';
-            else if (item.final_rank === 2) icon = '\uD83C\uDFC5';
-            else if (item.final_rank === 3) icon = '\uD83E\uDD49';
-            rankBadge = `<span class="valuation-card-rank">#${item.final_rank} ${icon}</span>`;
+            if (shownRank === 1) icon = '\uD83C\uDFC6';
+            else if (shownRank === 2) icon = '\uD83C\uDFC5';
+            else if (shownRank === 3) icon = '\uD83E\uDD49';
+            rankBadge = `<span class="valuation-card-rank">${useDv ? 'DV ' : ''}#${shownRank} ${icon}</span>`;
         }
+        let riskPill = '';
+        if (item.risk_tier === 'low') riskPill = ` <span class="dv-risk-pill dv-risk-low" title="Low risk">🟢</span>`;
+        else if (item.risk_tier === 'moderate') riskPill = ` <span class="dv-risk-pill dv-risk-moderate" title="Moderate risk">🟡</span>`;
+        else if (item.risk_tier === 'high') riskPill = ` <span class="dv-risk-pill dv-risk-high" title="High risk">🔴</span>`;
 
         return `
-            <div class="valuation-card ${deepClass}" data-idx="${idx}" data-ticker="${item.ticker}">
+            <div class="valuation-card ${deepClass}" data-idx="${idx}" data-ticker="${escapeHTML(item.ticker)}">
                 <div class="valuation-card-header">
                     <div>
-                        <div class="valuation-card-ticker">${item.ticker}</div>
+                        <div class="valuation-card-ticker">${escapeHTML(item.ticker)}${riskPill}</div>
                         <div class="valuation-card-name">${name}</div>
                     </div>
                     <div class="valuation-card-actions">
                         ${rankBadge}
-                        <button class="valuation-card-dismiss" data-ticker="${item.ticker}" title="Remove ${escapeHTML(item.ticker)}">✕</button>
+                        <button class="valuation-card-dismiss" data-ticker="${escapeHTML(item.ticker)}" title="Remove ${escapeHTML(item.ticker)}">✕</button>
                     </div>
                 </div>
                 <div class="valuation-card-body">
@@ -238,7 +244,7 @@ export function renderFiiValuationGrid(data) {
                 }
             }
         });
-        donutChartInstances.push(chart);
+        state.gridChartInstances.push(chart);
     });
 
     // Attach dismiss handlers
@@ -255,18 +261,149 @@ export function renderFiiValuationGrid(data) {
     });
 }
 
-export function renderValuationGrid(data) {
+// ---- US REIT Valuation Grid (P/FFO, FFO Yield, FFO Payout, DY, P/VP) ----
+function renderUsReitValuationGrid(data) {
     if (!dom.valuationGrid) return;
 
-    // Dispatch to FII-specific renderer
+    state.gridChartInstances.forEach(c => c.destroy());
+    state.gridChartInstances = [];
+
+    const sorted = [...data].sort((a, b) => {
+        const pA = (a.p_ffo != null && a.p_ffo > 0) ? a.p_ffo : Infinity;
+        const pB = (b.p_ffo != null && b.p_ffo > 0) ? b.p_ffo : Infinity;
+        if (pA !== pB) return pA - pB;
+        const fyA = a.ffo_yield != null ? a.ffo_yield : -Infinity;
+        const fyB = b.ffo_yield != null ? b.ffo_yield : -Infinity;
+        return fyB - fyA;
+    });
+
+    dom.valuationGrid.innerHTML = sorted.map((item, idx) => {
+        const hasData = (item.ffo_yield != null) || (item.p_ffo != null) || (item.dividend_yield != null);
+        const isDeepValue = item.p_ffo != null && item.p_ffo > 0 && item.p_ffo <= 14;
+        const deepClass = isDeepValue ? 'deep-value-card' : '';
+
+        const pFfoClass = item.p_ffo != null ? (item.p_ffo > 0 && item.p_ffo <= 15 ? 'deep-value' : (item.p_ffo > 25 || item.p_ffo < 0 ? 'overvalued' : '')) : '';
+        const ffoYldClass = item.ffo_yield != null ? (item.ffo_yield > 6 ? 'deep-value' : (item.ffo_yield < 0 ? 'overvalued' : '')) : '';
+        const isYieldTrap = item.dividend_yield != null && item.dividend_yield > 14;
+        const isUncovered = item.ffo_payout != null && item.ffo_payout > 100;
+        const dyClass = isYieldTrap ? 'overvalued' : (item.dividend_yield != null && item.dividend_yield > 5 ? 'deep-value' : '');
+        const payoutClass = isUncovered ? 'overvalued' : (item.ffo_payout != null && item.ffo_payout > 0 && item.ffo_payout <= 85 ? 'deep-value' : '');
+        const pvpClass = item.p_vpa != null ? (item.p_vpa > 0 && item.p_vpa < 1 ? 'deep-value' : (item.p_vpa > 1.2 ? 'overvalued' : '')) : '';
+        const debtClass = item.debt_ebit != null ? (item.debt_ebit < 5 ? 'deep-value' : (item.debt_ebit > 8 ? 'overvalued' : '')) : '';
+        const dyCagrClass = item.dy_cagr != null ? (item.dy_cagr > 0 ? 'deep-value' : (item.dy_cagr < 0 ? 'overvalued' : '')) : '';
+
+        let name = item.name ? escapeHTML(item.name) : 'Unknown';
+        if (item.segmento) name += ` • ${escapeHTML(item.segmento)}`;
+        if ((item.segmento || item.industry || '').toLowerCase().includes('mortgage')) {
+            name += ' <span class="mreit-tag">mREIT</span>';
+        }
+
+        let rankBadge = '';
+        if (item.final_rank) {
+            let icon = '';
+            if (item.final_rank === 1) icon = '🏆';
+            else if (item.final_rank === 2) icon = '🏅';
+            else if (item.final_rank === 3) icon = '🥉';
+            rankBadge = `<span class="valuation-card-rank">#${item.final_rank} ${icon}</span>`;
+        }
+
+        return `
+            <div class="valuation-card ${deepClass}" data-idx="${idx}" data-ticker="${escapeHTML(item.ticker)}">
+                <div class="valuation-card-header">
+                    <div>
+                        <div class="valuation-card-ticker">${escapeHTML(item.ticker)}</div>
+                        <div class="valuation-card-name">${name}</div>
+                    </div>
+                    <div class="valuation-card-actions">
+                        ${rankBadge}
+                        <button class="valuation-card-dismiss" data-ticker="${escapeHTML(item.ticker)}" title="Remove ${escapeHTML(item.ticker)}">✕</button>
+                    </div>
+                </div>
+                <div class="valuation-card-body">
+                    ${hasData ? `
+                        <div class="valuation-donut-container">
+                            <canvas id="donut-${idx}" width="130" height="130"></canvas>
+                            <div class="valuation-donut-center">${item.price != null ? '$' + item.price.toFixed(2) : '-'}</div>
+                        </div>
+                    ` : `<div class="valuation-no-data">No REIT data</div>`}
+                    <div class="valuation-metrics">
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">P/FFO</span><span class="valuation-metric-value ${pFfoClass}">${item.p_ffo != null ? item.p_ffo.toFixed(2) + 'x' : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">FFO Yield</span><span class="valuation-metric-value ${ffoYldClass}">${item.ffo_yield != null ? item.ffo_yield.toFixed(2) + '%' : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">FFO Payout</span><span class="valuation-metric-value ${payoutClass}">${item.ffo_payout != null ? item.ffo_payout.toFixed(1) + '%' + (isUncovered ? ' ⚠' : '') : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">Div Yield</span><span class="valuation-metric-value ${dyClass}">${item.dividend_yield != null ? item.dividend_yield.toFixed(2) + '%' + (isYieldTrap ? ' ⚠' : '') : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">P/VP</span><span class="valuation-metric-value ${pvpClass}">${item.p_vpa != null ? item.p_vpa.toFixed(2) + 'x' : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">Net Debt/EBITDA</span><span class="valuation-metric-value ${debtClass}">${item.debt_ebit != null ? item.debt_ebit.toFixed(2) + 'x' : '-'}</span></div>
+                        <div class="valuation-metric-row"><span class="valuation-metric-label">Div CAGR 3Y</span><span class="valuation-metric-value ${dyCagrClass}">${item.dy_cagr != null ? item.dy_cagr.toFixed(2) + '%' : '-'}</span></div>
+                    </div>
+                </div>
+                <div class="valuation-card-legend">
+                    <span class="valuation-legend-item"><span class="valuation-legend-dot" style="background:#22c55e"></span> FFO Yield</span>
+                    <span class="valuation-legend-item"><span class="valuation-legend-dot" style="background:#f59e0b"></span> Div Yield</span>
+                    <span class="valuation-legend-item"><span class="valuation-legend-dot" style="background:#3b82f6"></span> P/FFO</span>
+                    <span class="valuation-legend-item"><span class="valuation-legend-dot" style="background:#c084fc"></span> P/VP</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    sorted.forEach((item, idx) => {
+        const canvas = document.getElementById(`donut-${idx}`);
+        if (!canvas) return;
+        const ffoRatio = (item.ffo_yield != null && item.ffo_yield > 0) ? Math.min(item.ffo_yield / 12, 1) : 0;
+        const dyRatio = (item.dividend_yield != null && item.dividend_yield > 0) ? Math.min(item.dividend_yield / 10, 1) : 0;
+        const pFfoRatio = (item.p_ffo != null && item.p_ffo > 0) ? Math.min(15 / item.p_ffo, 1) : 0;
+        const pvpRatio = (item.p_vpa != null && item.p_vpa > 0) ? Math.min(1 / item.p_vpa, 1) : 0;
+
+        const chart = new Chart(canvas.getContext('2d'), {
+            type: 'doughnut',
+            data: {
+                labels: ['Value', 'Remaining'],
+                datasets: [
+                    { label: 'FFO Yield', data: [ffoRatio, 1 - ffoRatio], backgroundColor: ['#22c55e', '#3a3a3a'], borderWidth: 1 },
+                    { label: 'Div Yield', data: [dyRatio, 1 - dyRatio], backgroundColor: ['#f59e0b', '#3a3a3a'], borderWidth: 1 },
+                    { label: 'P/FFO (inv)', data: [pFfoRatio, 1 - pFfoRatio], backgroundColor: ['#3b82f6', '#3a3a3a'], borderWidth: 1 },
+                    { label: 'P/VP (inv)', data: [pvpRatio, 1 - pvpRatio], backgroundColor: ['#c084fc', '#3a3a3a'], borderWidth: 1 },
+                ],
+            },
+            options: {
+                responsive: false,
+                cutout: '30%',
+                plugins: { legend: { display: false } },
+                animation: { animateRotate: true, duration: 700 },
+            },
+        });
+        state.gridChartInstances.push(chart);
+    });
+
+    dom.valuationGrid.querySelectorAll('.valuation-card-dismiss').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const ticker = btn.dataset.ticker;
+            const card = btn.closest('.valuation-card');
+            if (card) {
+                card.classList.add('removing');
+                setTimeout(() => excludeFromGrid(ticker), 350);
+            }
+        });
+    });
+}
+
+function renderValuationGrid(data) {
+    if (!dom.valuationGrid) return;
+
+    // Dispatch to asset-class-specific renderers
     if (state.currentTab === 'br-fiis') {
         renderFiiValuationGrid(data);
         return;
     }
+    if (state.currentTab === 'us-reits') {
+        renderUsReitValuationGrid(data);
+        return;
+    }
 
     // Destroy previous Chart.js instances
-    donutChartInstances.forEach(c => c.destroy());
-    donutChartInstances = [];
+    state.gridChartInstances.forEach(c => c.destroy());
+    state.gridChartInstances = [];
 
     // Sort by deep value: lowest positive P/E first (more earnings per market cap)
     const sorted = [...data].sort((a, b) => {
@@ -298,24 +435,30 @@ export function renderValuationGrid(data) {
         const name = item.name ? escapeHTML(item.name) : 'Unknown';
 
         let rankBadge = '';
-        if (item.final_rank) {
+        const useDv = state.stockStrategy && state.stockStrategy !== 'default' && item.dv_rank != null;
+        const shownRank = useDv ? item.dv_rank : item.final_rank;
+        if (shownRank) {
             let icon = '';
-            if (item.final_rank === 1) icon = '\uD83C\uDFC6';
-            else if (item.final_rank === 2) icon = '\uD83C\uDFC5';
-            else if (item.final_rank === 3) icon = '\uD83E\uDD49';
-            rankBadge = `<span class="valuation-card-rank">#${item.final_rank} ${icon}</span>`;
+            if (shownRank === 1) icon = '\uD83C\uDFC6';
+            else if (shownRank === 2) icon = '\uD83C\uDFC5';
+            else if (shownRank === 3) icon = '\uD83E\uDD49';
+            rankBadge = `<span class="valuation-card-rank">${useDv ? 'DV ' : ''}#${shownRank} ${icon}</span>`;
         }
+        let riskPill = '';
+        if (item.risk_tier === 'low') riskPill = ` <span class="dv-risk-pill dv-risk-low" title="Low risk">🟢</span>`;
+        else if (item.risk_tier === 'moderate') riskPill = ` <span class="dv-risk-pill dv-risk-moderate" title="Moderate risk">🟡</span>`;
+        else if (item.risk_tier === 'high') riskPill = ` <span class="dv-risk-pill dv-risk-high" title="High risk">🔴</span>`;
 
         return `
-            <div class="valuation-card ${deepClass}" data-idx="${idx}" data-ticker="${item.ticker}">
+            <div class="valuation-card ${deepClass}" data-idx="${idx}" data-ticker="${escapeHTML(item.ticker)}">
                 <div class="valuation-card-header">
                     <div>
-                        <div class="valuation-card-ticker">${item.ticker}</div>
+                        <div class="valuation-card-ticker">${escapeHTML(item.ticker)}${riskPill}</div>
                         <div class="valuation-card-name">${name}</div>
                     </div>
                     <div class="valuation-card-actions">
                         ${rankBadge}
-                        <button class="valuation-card-dismiss" data-ticker="${item.ticker}" title="Remove ${escapeHTML(item.ticker)}">✕</button>
+                        <button class="valuation-card-dismiss" data-ticker="${escapeHTML(item.ticker)}" title="Remove ${escapeHTML(item.ticker)}">✕</button>
                     </div>
                 </div>
                 <div class="valuation-card-body">
@@ -340,6 +483,15 @@ export function renderValuationGrid(data) {
                             <span class="valuation-metric-label">P/FCF${item.fx_pair ? ` <span style="color:var(--accent); font-size:0.75rem;" title="Convertido via câmbio: ${escapeHTML(item.fx_pair)} (taxa: ${item.fx_rate})">($)</span>` : ''}</span>
                             <span class="valuation-metric-value ${item.p_fcf != null ? (item.p_fcf > 0 && item.p_fcf <= 15 ? 'deep-value' : (item.p_fcf > 30 || item.p_fcf < 0 ? 'overvalued' : '')) : ''}">${item.p_fcf != null ? item.p_fcf.toFixed(2) + 'x' : '-'}</span>
                         </div>
+                        <div class="valuation-metric-row">
+                            <span class="valuation-metric-label">FCF/EV</span>
+                            <span class="valuation-metric-value ${item.fcf_ev != null ? (item.fcf_ev >= 8 ? 'deep-value' : (item.fcf_ev <= 0 ? 'overvalued' : '')) : ''}">${item.fcf_ev != null ? item.fcf_ev.toFixed(2) + '%' : '-'}</span>
+                        </div>
+                        ${item.qv_score != null ? `
+                        <div class="valuation-metric-row">
+                            <span class="valuation-metric-label">Q×V / Qual.</span>
+                            <span class="valuation-metric-value ${item.qv_score >= 70 ? 'deep-value' : (item.qv_score < 45 ? 'overvalued' : '')}">${item.qv_score.toFixed(1)} (${item.quality_score != null ? item.quality_score.toFixed(0) : '-'})</span>
+                        </div>` : ''}
                         <div class="valuation-metric-row">
                             <span class="valuation-metric-label">P/NWC</span>
                             <span class="valuation-metric-value ${item.p_nwc != null ? (item.p_nwc > 0 && item.p_nwc <= 1.5 ? 'deep-value' : (item.p_nwc > 10 || item.p_nwc < 0 ? 'overvalued' : '')) : ''}">${item.p_nwc != null ? item.p_nwc.toFixed(2) + 'x' : '-'}</span>
@@ -475,7 +627,7 @@ export function renderValuationGrid(data) {
                 }
             }
         });
-        donutChartInstances.push(chart);
+        state.gridChartInstances.push(chart);
     });
 
     // Attach dismiss handlers
@@ -493,13 +645,16 @@ export function renderValuationGrid(data) {
 }
 
 
-export function excludeFromGrid(ticker) {
+function excludeFromGrid(ticker) {
     // Remove from state.currentData
     state.currentData = state.currentData.filter(item => item.ticker !== ticker);
 
-    // Persist to localStorage config
+    // Persist to localStorage config only when not viewing a temporary index or manual assets
+    const isManualStocks = (state.currentTab === 'br-stocks' || state.currentTab === 'us-stocks')
+        && dom.manualAssetsCheckbox && dom.manualAssetsCheckbox.checked;
+    const isTempIndex = Boolean(state.tempIndexOverride && state.tempIndexOverride[state.currentTab]);
     const configKey = getConfigKeyForTab(state.currentTab);
-    if (configKey) {
+    if (configKey && !isTempIndex && !isManualStocks) {
         const hasExisting = localStorage.getItem(configKey);
         if (hasExisting) {
             const remaining = state.currentData.map(item => {

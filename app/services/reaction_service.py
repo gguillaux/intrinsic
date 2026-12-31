@@ -24,10 +24,22 @@ logger = logging.getLogger(__name__)
 MARKET_CLOSE_HOUR = 17  # B3 regular session close (BRT)
 _WINDOW_PAD_DAYS = 7
 _CACHE_TTL_SECONDS = 3600.0
+_PRICE_CACHE_MAX = 1024
 _MAX_SPECULATIVE_ROOTS = 25
 # Cache key: (ticker, start_iso, end_iso) -> ((closes_by_date, avg_volume), timestamp)
 _PRICE_CACHE: Dict[Tuple[str, str, str], Tuple[Tuple[Dict[datetime.date, float], float], float]] = {}
 _CACHE_LOCK = threading.Lock()
+
+
+def _prune_price_cache(now: float) -> None:
+    expired = [k for k, (_, ts) in _PRICE_CACHE.items() if (now - ts) >= _CACHE_TTL_SECONDS]
+    for k in expired:
+        _PRICE_CACHE.pop(k, None)
+    if len(_PRICE_CACHE) > _PRICE_CACHE_MAX:
+        overflow = len(_PRICE_CACHE) - _PRICE_CACHE_MAX
+        oldest = sorted(_PRICE_CACHE.keys(), key=lambda k: _PRICE_CACHE[k][1])[:overflow]
+        for k in oldest:
+            _PRICE_CACHE.pop(k, None)
 
 
 def _parse_published_dt(published_at: Any) -> Optional[datetime.datetime]:
@@ -203,6 +215,7 @@ def _fetch_closes_batch(
         for t, entry in fetched.items():
             _PRICE_CACHE[(t, start_iso, end_iso)] = (entry, now)
             result[t] = entry
+        _prune_price_cache(now)
 
     return result
 

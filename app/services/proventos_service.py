@@ -10,13 +10,18 @@ import concurrent.futures
 import datetime
 import logging
 import re
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from bs4 import BeautifulSoup
 
+from peewee import fn
+
 from ..config import REQUEST_TIMEOUT
 from ..database import db
+from ..domain.calculations import is_br_fii
 from ..models import Provento
 from .news_classifier import extract_ticker_root
 from .news_enrichment import build_cache_by_root, pick_best_cached_ticker
@@ -164,14 +169,21 @@ def _fetch_single_ticker_proventos(ticker: str) -> List[Dict[str, Any]]:
     clean = ticker.strip().upper().removesuffix(".SA")
     if not clean or not re.match(r"^[A-Z0-9]{4,6}$", clean):
         return []
-    is_fii = clean.endswith("11")
+    is_fii = is_br_fii(clean)
     url = (_FII_PROVENTOS_URL if is_fii else _STOCK_PROVENTOS_URL).format(papel=clean)
     try:
         resp = requests.get(url, headers=_HEADERS, timeout=REQUEST_TIMEOUT)
         if resp.status_code != 200:
             return []
         html = resp.content.decode("latin-1", errors="replace")
-        return parse_fii_proventos_html(html) if is_fii else parse_stock_proventos_html(html)
+        items = parse_fii_proventos_html(html) if is_fii else parse_stock_proventos_html(html)
+        if is_fii and not items:
+            # Fallback once to stocks table (e.g. uncatalogued B3 Unit ending in 11)
+            resp2 = requests.get(_STOCK_PROVENTOS_URL.format(papel=clean), headers=_HEADERS, timeout=REQUEST_TIMEOUT)
+            if resp2.status_code == 200:
+                html2 = resp2.content.decode("latin-1", errors="replace")
+                items = parse_stock_proventos_html(html2)
+        return items
     except Exception as e:
         logger.debug("Fundamentus proventos fetch failed for %s: %s", clean, e)
         return []
@@ -192,19 +204,26 @@ def fetch_and_store_proventos(tickers: List[str], force_refresh: bool = False) -
             seen.add(t)
             normalized.append(t)
 
-    to_fetch: List[str] = []
-    for t in normalized:
-        if force_refresh:
-            to_fetch.append(t)
-            continue
-        latest = (
-            Provento.select(Provento.fetched_at)
-            .where(Provento.ticker == t)
-            .order_by(Provento.fetched_at.desc())
-            .first()
-        )
-        if not latest or latest.fetched_at < threshold:
-            to_fetch.append(t)
+    if force_refresh:
+        to_fetch = list(normalized)
+    else:
+        latest_by_ticker: Dict[str, datetime.datetime] = {}
+        try:
+            rows = (
+                Provento.select(Provento.ticker, fn.MAX(Provento.fetched_at).alias("max_fetched"))
+                .where(Provento.ticker.in_(normalized))
+                .group_by(Provento.ticker)
+            )
+            for row in rows:
+                if row.max_fetched is not None:
+                    latest_by_ticker[row.ticker] = row.max_fetched
+        except Exception as e:
+            logger.debug("Provento TTL batch lookup failed: %s", e)
+
+        to_fetch = [
+            t for t in normalized
+            if t not in latest_by_ticker or latest_by_ticker[t] < threshold
+        ]
 
     if not to_fetch:
         return 0
@@ -256,7 +275,7 @@ def get_proventos_calendar(
     """
     if not tickers:
         return []
-    fetch_and_store_proventos(tickers[:30], force_refresh=force_refresh)
+    fetch_and_store_proventos(tickers[:120], force_refresh=force_refresh)
 
     norm_tickers = [t.strip().upper() if t.strip().upper().endswith(".SA") else f"{t.strip().upper()}.SA" for t in tickers if t.strip()]
     cutoff = (datetime.date.today() - datetime.timedelta(days=days_back)).isoformat()
@@ -284,21 +303,52 @@ def get_proventos_calendar(
 
 
 _US_WITHHOLDING_NET_FACTOR = 0.70  # 30% US dividend withholding tax for non-US investors
+_US_DIV_CACHE_TTL_SECONDS = 6 * 3600.0
+_US_DIV_CACHE_MAX = 64
+_US_DIV_CACHE: Dict[Tuple[Tuple[str, ...], int], Tuple[List[Dict[str, Any]], float]] = {}
+_US_DIV_CACHE_LOCK = threading.Lock()
+
+
+def reset_us_dividends_cache() -> None:
+    """Clears the in-memory US dividends calendar TTL cache."""
+    with _US_DIV_CACHE_LOCK:
+        _US_DIV_CACHE.clear()
+
+
+def _prune_us_div_cache(now: float) -> None:
+    expired = [k for k, (_, ts) in _US_DIV_CACHE.items() if (now - ts) >= _US_DIV_CACHE_TTL_SECONDS]
+    for k in expired:
+        _US_DIV_CACHE.pop(k, None)
+    if len(_US_DIV_CACHE) >= _US_DIV_CACHE_MAX:
+        overflow = len(_US_DIV_CACHE) - _US_DIV_CACHE_MAX + 1
+        oldest = sorted(_US_DIV_CACHE.keys(), key=lambda k: _US_DIV_CACHE[k][1])[:overflow]
+        for k in oldest:
+            _US_DIV_CACHE.pop(k, None)
 
 
 def get_us_dividends_calendar(
     tickers: List[str],
     days_back: int = 90,
+    force_refresh: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Fetches recent & upcoming US dividends via yfinance for the given US tickers.
     Computes net payout after 30% US withholding tax (`value_net = 0.70 * gross`).
+    Cached in memory for 6 hours.
     """
     import yfinance as yf
 
     cleaned = list(dict.fromkeys(t.strip().upper().replace(".", "-") for t in tickers if t and t.strip()))[:25]
     if not cleaned:
         return []
+
+    cache_key = (tuple(sorted(cleaned)), int(days_back))
+    now_ts = time.monotonic()
+    if not force_refresh:
+        with _US_DIV_CACHE_LOCK:
+            cached = _US_DIV_CACHE.get(cache_key)
+            if cached and (now_ts - cached[1]) < _US_DIV_CACHE_TTL_SECONDS:
+                return [dict(r) for r in cached[0]]
 
     today = datetime.date.today()
     cutoff = today - datetime.timedelta(days=days_back)
@@ -367,6 +417,9 @@ def get_us_dividends_calendar(
             results.extend(batch)
 
     results.sort(key=lambda r: r.get("data_com") or "", reverse=True)
+    with _US_DIV_CACHE_LOCK:
+        _prune_us_div_cache(time.monotonic())
+        _US_DIV_CACHE[cache_key] = ([dict(r) for r in results], time.monotonic())
     return results
 
 

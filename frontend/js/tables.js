@@ -2,9 +2,9 @@
  * Table rendering, sorting, column-level filtering, and drag-and-reorder columns.
  */
 import { NEWS_PAGE_SIZE, TAB_CONFIG, callbacks, dom, state } from './state.js';
-import { debounce, escapeHTML, safeUrl } from './utils.js';
+import { debounce, escapeHTML, safeUrl, showToast } from './utils.js';
 
-export function getExternalLinksHTML(ticker) {
+function getExternalLinksHTML(ticker) {
     const cleanTicker = ticker.replace('.SA', '');
     const isBR = state.currentTab === 'br-stocks' || state.currentTab === 'br-fiis';
     const isUSReit = state.currentTab === 'us-reits';
@@ -29,8 +29,10 @@ export function getExternalLinksHTML(ticker) {
     }
     const tvExchange = isBR ? `BMFBOVESPA-${cleanTicker}` : cleanTicker;
     links += `<a href="https://www.tradingview.com/symbols/${tvExchange}/forecast/" target="_blank" rel="noopener" class="ext-link ext-link-tv" title="TradingView Forecast">${tvIcon}</a>`;
+    if (isBR && state.currentTab === 'br-stocks' || isUSStock) {
+        links += `<button type="button" class="ext-link ext-link-audit" data-audit-ticker="${escapeHTML(ticker)}" title="Deep Value Audit (4Y Cash &amp; Risk)">🛡️</button>`;
+    }
     links += `<button type="button" class="ext-link ext-link-val" data-val-ticker="${escapeHTML(ticker)}" title="Intrinsic Valuation (DCF / Justified P/B / DDM)">📐</button>`;
-    links += `<button type="button" class="ext-link ext-link-chat" data-chat-ticker="${escapeHTML(ticker)}" title="Ask AI Analyst about ${escapeHTML(ticker)}">💬</button>`;
     return `<td class="links-cell">${links}</td>`;
 }
 
@@ -58,13 +60,26 @@ export function getFilteredData() {
             if (seg.includes('mortgage')) return false;
         }
 
+        // 0c. BR FII type filter (Tijolo / Papel / FoF)
+        if (state.currentTab === 'br-fiis' && state.fiiTypeFilter && state.fiiTypeFilter !== 'all') {
+            if ((item.fii_type || 'tijolo') !== state.fiiTypeFilter) return false;
+        }
+
+        // 0d. Deep Value SAFE ONLY filter for stocks
+        if ((state.currentTab === 'br-stocks' || state.currentTab === 'us-stocks') && state.dvSafeOnly) {
+            if (item.dv_pass !== true) return false;
+        }
+
         // 1. Global Search Filter
         if (globalTerm) {
             let searchStr = '';
             if (TAB_CONFIG[state.currentTab].type === 'news') {
                 searchStr = `${item.parsedDate} ${item.parsedTime} ${item.parsedAsset} ${item.parsedHeadline} ${item.parsedType}`.toLowerCase();
             } else {
-                searchStr = Object.values(item).join(' ').toLowerCase();
+                searchStr = Object.values(item)
+                    .filter(v => typeof v === 'string' || typeof v === 'number')
+                    .join(' ')
+                    .toLowerCase();
             }
             if (!searchStr.includes(globalTerm)) {
                 return false;
@@ -155,43 +170,157 @@ export function renderTableHeaders(type) {
     };
 
     if (type === 'stock') {
-        dom.tableHeaderRow.innerHTML = `
-            <th data-sort="final_rank">Rank${getIcon('final_rank')}</th>
-            <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
-            <th data-sort="price">Price${getIcon('price')}</th>
-            <th data-sort="peg">PEG${getIcon('peg')}</th>
-            <th data-sort="p_fcf">P/FCF${getIcon('p_fcf')}</th>
-            <th data-sort="pe">P/E${getIcon('pe')}</th>
-            <th data-sort="p_a">P/A${getIcon('p_a')}</th>
-            <th data-sort="eps">EPS${getIcon('eps')}</th>
-            <th data-sort="earnings_yield" title="Earnings Yield (EPS / Price)">E/P (%)${getIcon('earnings_yield')}</th>
-            <th data-sort="debt_ebit" title="Net Debt / EBITDA">Net Debt/EBITDA${getIcon('debt_ebit')}</th>
-            <th data-sort="roic">ROIC${getIcon('roic')}</th>
-            <th data-sort="roe">ROE${getIcon('roe')}</th>
-            <th data-sort="net_margin">Net Mrg${getIcon('net_margin')}</th>
-            <th data-sort="dividend_yield">Div. Yield${getIcon('dividend_yield')}</th>
-            <th data-sort="magic_rank" title="Joel Greenblatt's Magic Formula. Laranja = variante financeira (E/P + ROE)">Magic${getIcon('magic_rank')}</th>
-            <th>Links</th>
-        `;
+        const strat = state.stockStrategy || 'default';
+        if (strat === 'quality_value') {
+            dom.tableHeaderRow.innerHTML = `
+                <th style="width:28px;" title="Compare up to 4 stocks">⚖</th>
+                <th data-sort="final_rank">DV Rank${getIcon('final_rank')}</th>
+                <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
+                <th data-sort="price">Price${getIcon('price')}</th>
+                <th data-sort="qv_score" title="Geometric Quality × Value composite (0..100)">Q×V${getIcon('qv_score')}</th>
+                <th data-sort="quality_score" title="Business quality score (0..100): ROIC spread, Novy-Marx GP/A, 4y margin stability, FCF durability, balance sheet & accruals">Qualidade${getIcon('quality_score')}</th>
+                <th data-sort="value_score" title="Valuation cheapness score (0..100): cycle-normalized FCF/EV, EBIT/EV, Reverse DCF, organic SH Yield & asset cushion">Preço (Val)${getIcon('value_score')}</th>
+                <th data-sort="roic">ROIC${getIcon('roic')}</th>
+                <th data-sort="gross_profitability" title="Novy-Marx Gross Profit / Total Assets (%)">Gross Prof.${getIcon('gross_profitability')}</th>
+                <th data-sort="margin_4y_min" title="4Y Operating Margin average (worst year)">Margem 4a (mín)${getIcon('margin_4y_min')}</th>
+                <th data-sort="normalized_fcf_ev" title="Cycle-aware winsorized FCF/EV">FCF Norm/EV${getIcon('normalized_fcf_ev')}</th>
+                <th data-sort="ebit_ev" title="EBIT / Enterprise Value">EBIT/EV${getIcon('ebit_ev')}</th>
+                <th data-sort="implied_fcf_growth" title="Lightweight Reverse DCF implied 5y FCF CAGR">Rev. DCF g${getIcon('implied_fcf_growth')}</th>
+                <th data-sort="piotroski_score" title="Piotroski F-Score (0..9)">F-Score${getIcon('piotroski_score')}</th>
+                <th data-sort="debt_ebit" title="Net Debt / EBITDA">Dív/EBITDA${getIcon('debt_ebit')}</th>
+                <th>Links</th>
+            `;
+            dom.tableFilterRow.innerHTML = `
+                <th></th>
+                <th>${getFilterInput('dv_rank')}</th>
+                <th>${getFilterInput('ticker')}</th>
+                <th>${getFilterInput('price')}</th>
+                <th>${getFilterInput('qv_score')}</th>
+                <th>${getFilterInput('quality_score')}</th>
+                <th>${getFilterInput('value_score')}</th>
+                <th>${getFilterInput('roic')}</th>
+                <th>${getFilterInput('gross_profitability')}</th>
+                <th>${getFilterInput('margin_4y_min')}</th>
+                <th>${getFilterInput('normalized_fcf_ev')}</th>
+                <th>${getFilterInput('ebit_ev')}</th>
+                <th>${getFilterInput('implied_fcf_growth')}</th>
+                <th>${getFilterInput('piotroski_score')}</th>
+                <th>${getFilterInput('debt_ebit')}</th>
+                <th></th>
+            `;
+        } else if (strat === 'deep_value') {
+            dom.tableHeaderRow.innerHTML = `
+                <th style="width:28px;" title="Compare up to 4 stocks">⚖</th>
+                <th data-sort="final_rank">DV Rank${getIcon('final_rank')}</th>
+                <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
+                <th data-sort="price">Price${getIcon('price')}</th>
+                <th data-sort="fcf_ev" title="TTM Free Cash Flow / Enterprise Value">FCF/EV${getIcon('fcf_ev')}</th>
+                <th data-sort="fcf_ev_3y" title="3Y avg annual FCF / EV">FCF 3a${getIcon('fcf_ev_3y')}</th>
+                <th data-sort="fcf_consistency" title="Positive FCF years">Consist.${getIcon('fcf_consistency')}</th>
+                <th data-sort="owner_earnings_ev" title="(FCF - SBC) / EV">Owner E/EV${getIcon('owner_earnings_ev')}</th>
+                <th data-sort="ebit_ev" title="EBIT / Enterprise Value">EBIT/EV${getIcon('ebit_ev')}</th>
+                <th data-sort="implied_fcf_growth" title="Lightweight Reverse DCF implied 5y FCF CAGR">Rev. DCF g${getIcon('implied_fcf_growth')}</th>
+                <th data-sort="shareholder_yield" title="Dividends + Net Buybacks / Market Cap">SH Yield${getIcon('shareholder_yield')}</th>
+                <th data-sort="roic">ROIC${getIcon('roic')}</th>
+                <th data-sort="piotroski_score" title="Piotroski F-Score (0..9)">F-Score${getIcon('piotroski_score')}</th>
+                <th data-sort="debt_ebit" title="Net Debt / EBITDA">Dív/EBITDA${getIcon('debt_ebit')}</th>
+                <th data-sort="adtv" title="Average Daily Trading Volume">ADTV${getIcon('adtv')}</th>
+                <th>Links</th>
+            `;
+            dom.tableFilterRow.innerHTML = `
+                <th></th>
+                <th>${getFilterInput('dv_rank')}</th>
+                <th>${getFilterInput('ticker')}</th>
+                <th>${getFilterInput('price')}</th>
+                <th>${getFilterInput('fcf_ev')}</th>
+                <th>${getFilterInput('fcf_ev_3y')}</th>
+                <th>${getFilterInput('fcf_consistency')}</th>
+                <th>${getFilterInput('owner_earnings_ev')}</th>
+                <th>${getFilterInput('ebit_ev')}</th>
+                <th>${getFilterInput('implied_fcf_growth')}</th>
+                <th>${getFilterInput('shareholder_yield')}</th>
+                <th>${getFilterInput('roic')}</th>
+                <th>${getFilterInput('piotroski_score')}</th>
+                <th>${getFilterInput('debt_ebit')}</th>
+                <th>${getFilterInput('adtv')}</th>
+                <th></th>
+            `;
+        } else if (strat === 'acquirer') {
+            dom.tableHeaderRow.innerHTML = `
+                <th style="width:28px;" title="Compare up to 4 stocks">⚖</th>
+                <th data-sort="final_rank">DV Rank${getIcon('final_rank')}</th>
+                <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
+                <th data-sort="price">Price${getIcon('price')}</th>
+                <th data-sort="ebit_ev" title="EBIT / Enterprise Value">EBIT/EV${getIcon('ebit_ev')}</th>
+                <th data-sort="fcf_ev" title="TTM Free Cash Flow / EV">FCF/EV${getIcon('fcf_ev')}</th>
+                <th data-sort="owner_earnings_ev" title="(FCF - SBC) / EV">Owner E/EV${getIcon('owner_earnings_ev')}</th>
+                <th data-sort="net_cash_pct_mcap" title="(Cash - Total Debt) / Market Cap">Net Cash %${getIcon('net_cash_pct_mcap')}</th>
+                <th data-sort="p_tbv" title="Price / Tangible Book Value">P/TBV${getIcon('p_tbv')}</th>
+                <th data-sort="implied_fcf_growth" title="Lightweight Reverse DCF implied 5y FCF CAGR">Rev. DCF g${getIcon('implied_fcf_growth')}</th>
+                <th data-sort="roic">ROIC${getIcon('roic')}</th>
+                <th data-sort="piotroski_score" title="Piotroski F-Score (0..9)">F-Score${getIcon('piotroski_score')}</th>
+                <th data-sort="debt_ebit" title="Net Debt / EBITDA">Dív/EBITDA${getIcon('debt_ebit')}</th>
+                <th data-sort="adtv" title="Average Daily Trading Volume">ADTV${getIcon('adtv')}</th>
+                <th>Links</th>
+            `;
+            dom.tableFilterRow.innerHTML = `
+                <th></th>
+                <th>${getFilterInput('dv_rank')}</th>
+                <th>${getFilterInput('ticker')}</th>
+                <th>${getFilterInput('price')}</th>
+                <th>${getFilterInput('ebit_ev')}</th>
+                <th>${getFilterInput('fcf_ev')}</th>
+                <th>${getFilterInput('owner_earnings_ev')}</th>
+                <th>${getFilterInput('net_cash_pct_mcap')}</th>
+                <th>${getFilterInput('p_tbv')}</th>
+                <th>${getFilterInput('implied_fcf_growth')}</th>
+                <th>${getFilterInput('roic')}</th>
+                <th>${getFilterInput('piotroski_score')}</th>
+                <th>${getFilterInput('debt_ebit')}</th>
+                <th>${getFilterInput('adtv')}</th>
+                <th></th>
+            `;
+        } else {
+            dom.tableHeaderRow.innerHTML = `
+                <th style="width:28px;" title="Compare up to 4 stocks">⚖</th>
+                <th data-sort="final_rank">Rank${getIcon('final_rank')}</th>
+                <th data-sort="ticker">Ticker / Name${getIcon('ticker')}</th>
+                <th data-sort="price">Price${getIcon('price')}</th>
+                <th data-sort="peg">PEG${getIcon('peg')}</th>
+                <th data-sort="p_fcf">P/FCF${getIcon('p_fcf')}</th>
+                <th data-sort="pe">P/E${getIcon('pe')}</th>
+                <th data-sort="p_a">P/A${getIcon('p_a')}</th>
+                <th data-sort="eps">EPS${getIcon('eps')}</th>
+                <th data-sort="earnings_yield" title="Earnings Yield (EPS / Price)">E/P (%)${getIcon('earnings_yield')}</th>
+                <th data-sort="debt_ebit" title="Net Debt / EBITDA">Net Debt/EBITDA${getIcon('debt_ebit')}</th>
+                <th data-sort="roic">ROIC${getIcon('roic')}</th>
+                <th data-sort="roe">ROE${getIcon('roe')}</th>
+                <th data-sort="net_margin">Net Mrg${getIcon('net_margin')}</th>
+                <th data-sort="dividend_yield">Div. Yield${getIcon('dividend_yield')}</th>
+                <th data-sort="magic_rank" title="Joel Greenblatt's Magic Formula. Laranja = variante financeira (E/P + ROE)">Magic${getIcon('magic_rank')}</th>
+                <th>Links</th>
+            `;
 
-        dom.tableFilterRow.innerHTML = `
-            <th>${getFilterInput('final_rank')}</th>
-            <th>${getFilterInput('ticker')}</th>
-            <th>${getFilterInput('price')}</th>
-            <th>${getFilterInput('peg')}</th>
-            <th>${getFilterInput('p_fcf')}</th>
-            <th>${getFilterInput('pe')}</th>
-            <th>${getFilterInput('p_a')}</th>
-            <th>${getFilterInput('eps')}</th>
-            <th>${getFilterInput('earnings_yield')}</th>
-            <th>${getFilterInput('debt_ebit')}</th>
-            <th>${getFilterInput('roic')}</th>
-            <th>${getFilterInput('roe')}</th>
-            <th>${getFilterInput('net_margin')}</th>
-            <th>${getFilterInput('dividend_yield')}</th>
-            <th>${getFilterInput('magic_rank')}</th>
-            <th></th>
-        `;
+            dom.tableFilterRow.innerHTML = `
+                <th></th>
+                <th>${getFilterInput('final_rank')}</th>
+                <th>${getFilterInput('ticker')}</th>
+                <th>${getFilterInput('price')}</th>
+                <th>${getFilterInput('peg')}</th>
+                <th>${getFilterInput('p_fcf')}</th>
+                <th>${getFilterInput('pe')}</th>
+                <th>${getFilterInput('p_a')}</th>
+                <th>${getFilterInput('eps')}</th>
+                <th>${getFilterInput('earnings_yield')}</th>
+                <th>${getFilterInput('debt_ebit')}</th>
+                <th>${getFilterInput('roic')}</th>
+                <th>${getFilterInput('roe')}</th>
+                <th>${getFilterInput('net_margin')}</th>
+                <th>${getFilterInput('dividend_yield')}</th>
+                <th>${getFilterInput('magic_rank')}</th>
+                <th></th>
+            `;
+        }
     } else if (type === 'reit') {
         if (state.currentTab === 'br-fiis') {
             dom.tableHeaderRow.innerHTML = `
@@ -300,7 +429,11 @@ export function renderTableHeaders(type) {
 
 // --- Column drag & reorder (persisted per tab in localStorage) ---
 
-const colOrderStorageKey = () => `col_order_${state.currentTab}`;
+const colOrderStorageKey = () => (
+    TAB_CONFIG[state.currentTab]?.type === 'stock'
+        ? `col_order_${state.currentTab}_${state.stockStrategy || 'default'}`
+        : `col_order_${state.currentTab}`
+);
 
 function getSavedColOrder() {
     try { return JSON.parse(localStorage.getItem(colOrderStorageKey())) || null; }
@@ -421,9 +554,18 @@ function attachSortListeners() {
 
 export function sortData() {
     if (!state.currentSort.column) return;
+    let col = state.currentSort.column;
+    if (
+        col === 'final_rank'
+        && (state.currentTab === 'br-stocks' || state.currentTab === 'us-stocks')
+        && state.stockStrategy
+        && state.stockStrategy !== 'default'
+    ) {
+        col = 'dv_rank';
+    }
     state.currentData.sort((a, b) => {
-        let valA = a[state.currentSort.column];
-        let valB = b[state.currentSort.column];
+        let valA = a[col];
+        let valB = b[col];
         
         if (valA === null || valA === undefined) return state.currentSort.asc ? 1 : -1;
         if (valB === null || valB === undefined) return state.currentSort.asc ? -1 : 1;
@@ -437,10 +579,48 @@ export function sortData() {
     });
 }
 
+function updateTableStatusBar(filtered, total, type) {
+    if (!dom.tableStatusBar || !dom.tableStatusText) return;
+    if (type !== 'stock' && type !== 'reit' && type !== 'news') {
+        dom.tableStatusBar.style.display = 'none';
+        return;
+    }
+    dom.tableStatusBar.style.display = 'flex';
+    const arr = Array.isArray(filtered) ? filtered : [];
+    let summary = `Exibindo ${arr.length} de ${total}`;
+    if (type === 'stock' && arr.length) {
+        const low = arr.filter(x => x.risk_tier === 'low').length;
+        const mod = arr.filter(x => x.risk_tier === 'moderate').length;
+        const high = arr.filter(x => x.risk_tier === 'high').length;
+        const passing = arr.filter(x => x.dv_pass === true).length;
+        if (low || mod || high) {
+            summary += ` · DV Pass: ${passing} · 🟢 ${low} · 🟡 ${mod} · 🔴 ${high}`;
+        }
+    }
+    const activeColFilters = Object.values(state.activeFilters || {}).filter(v => v && v.trim() !== '').length;
+    const hasSearch = Boolean(dom.searchInput && dom.searchInput.value.trim() !== '');
+    const hasSafe = type === 'stock' && state.dvSafeOnly;
+    const activeCount = activeColFilters + (hasSearch ? 1 : 0) + (hasSafe ? 1 : 0);
+    if (activeCount > 0) summary += ` · ${activeCount} filtro(s) ativo(s)`;
+    dom.tableStatusText.textContent = summary;
+
+    if (dom.clearFiltersBtn) {
+        dom.clearFiltersBtn.style.display = activeCount > 0 ? 'inline-block' : 'none';
+    }
+    if (dom.compareOpenBtn) {
+        const cmpCount = type === 'stock' ? state.selectedCompareTickers.size : 0;
+        dom.compareOpenBtn.style.display = cmpCount > 0 ? 'inline-block' : 'none';
+        dom.compareOpenBtn.textContent = `⚖️ Comparar (${cmpCount})`;
+    }
+}
+
 export function renderTableBody(data, type) {
+    updateTableStatusBar(data, state.currentData.length, type);
     if (!data || data.length === 0) {
         let cols = 17;
-        if (type === 'reit' && state.currentTab !== 'br-fiis') cols = 15;
+        if (type === 'stock' && (state.stockStrategy === 'deep_value' || state.stockStrategy === 'quality_value')) cols = 16;
+        else if (type === 'stock' && state.stockStrategy === 'acquirer') cols = 15;
+        else if (type === 'reit' && state.currentTab !== 'br-fiis') cols = 15;
         else if (type === 'news') cols = 7;
         dom.tableBody.innerHTML = `<tr><td colspan="${cols}" style="text-align:center; color: var(--text-secondary)">NO DATA FOUND_</td></tr>`;
         return;
@@ -527,8 +707,8 @@ export function renderTableBody(data, type) {
                 insiderBadge = `<div class="${isBuy ? 'news-insider-buy-badge' : 'news-insider-sell-badge'}">${isBuy ? '🟢 OPEN-MARKET BUY' : '🟠 LARGE SELL'}${valStr}${roleStr} (${escapeHTML(ins.insider_name || '')})</div>`;
             }
             return `<tr class="${item.in_watchlist ? 'news-watch' : ''}">
-                <td style="white-space:nowrap">${item.parsedDate || '-'}</td>
-                <td style="white-space:nowrap">${item.parsedTime || '-'}</td>
+                <td style="white-space:nowrap">${escapeHTML(item.parsedDate || '-')}</td>
+                <td style="white-space:nowrap">${escapeHTML(item.parsedTime || '-')}</td>
                 <td style="white-space:nowrap; color:var(--text-secondary)">${watchStar}${assetHtml}${instTag}</td>
                 <td class="news-context-cell" style="white-space:nowrap"${ctxTip}>${escapeHTML(item.parsedContext || '-')}</td>
                 <td class="${reactionClass}" style="white-space:nowrap">${reactionHtml}</td>
@@ -539,8 +719,12 @@ export function renderTableBody(data, type) {
 
         // Normal stock/reit parsing
         let nameSub = escapeHTML(item.name ? item.name : 'Unknown');
-        if (state.currentTab === 'br-fiis' && item.segmento) {
-            nameSub += ` • ${escapeHTML(item.segmento)}`;
+        if (state.currentTab === 'br-fiis') {
+            if (item.segmento) nameSub += ` • ${escapeHTML(item.segmento)}`;
+            if (item.fii_type) {
+                const lbl = item.fii_type === 'hibrido' ? 'Híbrido' : item.fii_type;
+                nameSub += ` <span class="fii-type-tag">${escapeHTML(lbl)}</span>`;
+            }
         } else if (state.currentTab === 'us-reits') {
             const seg = item.segmento || '';
             if (seg) {
@@ -616,27 +800,192 @@ export function renderTableBody(data, type) {
 
             const eyClass = (item.earnings_yield != null && item.earnings_yield >= 8) ? 'good-metric' : (item.earnings_yield != null && item.earnings_yield < 0 ? 'bad-metric' : '');
 
-            rowHTML += `<tr class="${rankClass}">
-                <td style="font-size: 1.1rem; text-align: center;">${item.final_rank || '-'} ${rankIcon}</td>
-                <td class="ticker-cell">
-                    ${item.ticker}
-                    <span class="name-sub">${nameSub}</span>
-                </td>
-                <td>${formatCurrency(item.price)}</td>
-                <td class="${pegClass}" title="${escapeHTML(pegTooltip)}">${pegDisplay}</td>
-                <td class="${fcfClass}" ${fcfTitle ? `title="${escapeHTML(fcfTitle)}"` : ''}>${fcfDisplay}</td>
-                <td class="${peClass}">${formatNumber(item.pe)}</td>
-                <td class="${(item.p_a != null && item.p_a < 1) ? 'good-metric' : (item.p_a != null && item.p_a > 3 ? 'bad-metric' : '')}">${formatNumber(item.p_a)}</td>
-                <td class="${(item.eps != null && item.eps > 0) ? 'good-metric' : (item.eps != null && item.eps < 0 ? 'bad-metric' : '')}">${formatNumber(item.eps)}</td>
-                <td class="${eyClass}" title="Earnings Yield: EPS / Price">${formatPercent(item.earnings_yield)}</td>
-                <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
-                <td class="${roicClass}">${formatPercent(item.roic)}</td>
-                <td class="${roeClass}">${formatPercent(item.roe)}</td>
-                <td class="${marginClass}">${formatPercent(item.net_margin)}</td>
-                <td class="${dyClass}">${formatPercent(item.dividend_yield)}</td>
-                <td class="${magicClass}" style="text-align: center; font-weight: 600;" title="${escapeHTML(magicTooltip)}">${magicDisplay}</td>
-                ${getExternalLinksHTML(item.ticker)}
-            </tr>`;
+            const isDvStrategy = state.stockStrategy && state.stockStrategy !== 'default' && item.dv_rank != null;
+            const rankDisplayVal = isDvStrategy
+                ? item.dv_rank
+                : (state.sectorRankMode && item.sector_rank != null ? item.sector_rank : item.final_rank);
+            let rankSub = '';
+            let rankTitle = '';
+            if (isDvStrategy) {
+                const flagsText = Array.isArray(item.risk_flags) && item.risk_flags.length
+                    ? ` | Flags: ${item.risk_flags.join(', ')}`
+                    : '';
+                const failText = (!item.dv_pass && item.dv_fail_reason) ? ` (${item.dv_fail_reason})` : '';
+                const qvMeta = item.qv_score != null ? ` | Q×V ${item.qv_score.toFixed(1)} (Q ${item.quality_score != null ? item.quality_score.toFixed(1) : '-'} · V ${item.value_score != null ? item.value_score.toFixed(1) : '-'})` : '';
+                rankTitle = `DV Rank #${item.dv_rank} (score: ${item.dv_score ?? '-'})${qvMeta}${item.dv_pass ? ' · PASS' : ` · FAIL${failText}`}${flagsText}`;
+                rankSub = `<div style="font-size:0.6rem;color:${item.dv_pass ? 'var(--accent)' : 'var(--c-orange)'};">${item.dv_pass ? 'DV' : '✗ FAIL'}</div>`;
+            } else if (state.sectorRankMode && item.sector) {
+                rankSub = `<div style="font-size:0.62rem;color:var(--text-secondary);">${escapeHTML(item.sector)}</div>`;
+            }
+
+            const ARCH_ICON = { quality: '🏰', net_cash: '💰', cannibal: '🔁', financial: '🏦', deep_value: '💎' };
+            const archParts = [];
+            if (item.dv_archetype) archParts.push(`Arquétipo: ${item.dv_archetype}`);
+            if (item.qv_score != null) archParts.push(`Q×V: ${item.qv_score.toFixed(1)}`);
+            if (item.quality_score != null) archParts.push(`Qualidade: ${item.quality_score.toFixed(1)}`);
+            if (item.value_score != null) archParts.push(`Valor: ${item.value_score.toFixed(1)}`);
+            if (item.implied_fcf_growth != null) archParts.push(`Rev. DCF g: ${item.implied_fcf_growth.toFixed(1)}%`);
+            if (item.data_completeness != null) archParts.push(`Cobertura: ${item.data_completeness}%`);
+            const archBadge = (item.dv_pass && item.dv_archetype && ARCH_ICON[item.dv_archetype])
+                ? ` <span class="dv-arch-pill" title="${escapeHTML(archParts.join(' · '))}">${ARCH_ICON[item.dv_archetype]}</span>`
+                : '';
+
+            const riskParts = [];
+            if (item.risk_tier) riskParts.push(`Risk: ${String(item.risk_tier).toUpperCase()}`);
+            if (item.fcf_ev != null) riskParts.push(`FCF/EV: ${item.fcf_ev.toFixed(1)}%`);
+            if (item.fcf_consistency) riskParts.push(`FCF: ${item.fcf_consistency}`);
+            if (item.piotroski_score != null) riskParts.push(`Piotroski: ${item.piotroski_score}/9`);
+            if (Array.isArray(item.risk_flags) && item.risk_flags.length) riskParts.push(`Flags: ${item.risk_flags.join(', ')}`);
+            let riskPillHtml = '';
+            if (item.risk_tier === 'low') {
+                riskPillHtml = ` <span class="dv-risk-pill dv-risk-low" title="${escapeHTML(riskParts.join(' · '))}">🟢</span>`;
+            } else if (item.risk_tier === 'moderate') {
+                riskPillHtml = ` <span class="dv-risk-pill dv-risk-moderate" title="${escapeHTML(riskParts.join(' · '))}">🟡</span>`;
+            } else if (item.risk_tier === 'high') {
+                riskPillHtml = ` <span class="dv-risk-pill dv-risk-high" title="${escapeHTML(riskParts.join(' · '))}">🔴</span>`;
+            }
+
+            const qualityParts = [];
+            if (item.piotroski_score != null) qualityParts.push(`Piotroski F-Score: ${item.piotroski_score}/9`);
+            if (item.altman_z != null) qualityParts.push(`Altman Z: ${item.altman_z}`);
+            if (item.cash_conversion != null) qualityParts.push(`FCF/NI: ${item.cash_conversion}%`);
+            const qualityWarn = (item.altman_z != null && item.altman_z < 1.8) || (item.cash_conversion != null && item.cash_conversion < 50);
+            const qualityBadge = (!riskPillHtml && qualityParts.length)
+                ? ` <span title="${escapeHTML(qualityParts.join(' · '))}" style="font-size:0.68rem;color:${qualityWarn ? 'var(--c-orange)' : 'var(--accent)'};">${qualityWarn ? '⚠' : '●'}</span>`
+                : '';
+
+            const tkUpper = String(item.ticker || '').toUpperCase();
+            const tkClean = tkUpper.replace('.SA', '');
+            const pfBadge = (state.portfolioTickers.has(tkUpper) || state.portfolioTickers.has(tkClean))
+                ? ` <span title="In Portfolio" style="font-size:0.72rem;">💼</span>` : '';
+            const jnBadge = (state.journalTickers.has(tkUpper) || state.journalTickers.has(tkClean))
+                ? ` <span title="Active/Watching Thesis in Journal" style="font-size:0.72rem;">📓</span>` : '';
+
+            const isChecked = state.selectedCompareTickers.has(tkUpper) ? 'checked' : '';
+            const cmpCell = `<td style="text-align:center;"><input type="checkbox" class="cmp-checkbox" data-cmp-ticker="${escapeHTML(item.ticker)}" ${isChecked} title="Select to compare (max 4)"></td>`;
+            const strat = state.stockStrategy || 'default';
+
+            if (strat === 'quality_value') {
+                const qvCls = item.qv_score >= 70 ? 'good-metric' : (item.qv_score != null && item.qv_score < 45 ? 'bad-metric' : '');
+                const qCls = item.quality_score >= 70 ? 'good-metric' : (item.quality_score != null && item.quality_score < 45 ? 'bad-metric' : '');
+                const vCls = item.value_score >= 65 ? 'good-metric' : (item.value_score != null && item.value_score < 45 ? 'bad-metric' : '');
+                const gpCls = item.gross_profitability >= 30 ? 'good-metric' : (item.gross_profitability != null && item.gross_profitability < 10 ? 'bad-metric' : '');
+                const mrgCls = item.margin_4y_min < 0 ? 'bad-metric' : (item.margin_4y_min >= 10 ? 'good-metric' : '');
+                const mrgTxt = item.margin_4y_avg != null
+                    ? `${item.margin_4y_avg.toFixed(1)}% (${item.margin_4y_min != null ? item.margin_4y_min.toFixed(1) + '%' : '-'})`
+                    : '-';
+                const mrgTip = item.margin_stability != null
+                    ? `Estabilidade 4a: ${(item.margin_stability * 100).toFixed(0)}% · Anos >0: ${item.margin_positive_years ?? '-'}`
+                    : '';
+                const fcfNCls = item.normalized_fcf_ev > 8 ? 'good-metric' : (item.normalized_fcf_ev <= 0 ? 'bad-metric' : '');
+                const ebitCls = item.ebit_ev > 10 ? 'good-metric' : (item.ebit_ev <= 0 ? 'bad-metric' : '');
+                const revDcfCls = (item.implied_fcf_growth != null && item.implied_fcf_growth <= 0) ? 'good-metric' : (item.implied_fcf_growth > 12 ? 'bad-metric' : '');
+                const pioCls = item.piotroski_score >= 7 ? 'good-metric' : (item.piotroski_score != null && item.piotroski_score < 5 ? 'bad-metric' : '');
+
+                rowHTML += `<tr class="${rankClass}">
+                    ${cmpCell}
+                    <td style="font-size: 1.05rem; text-align: center;"${rankTitle ? ` title="${escapeHTML(rankTitle)}"` : ''}>${rankDisplayVal || '-'} ${rankIcon}${rankSub}</td>
+                    <td class="ticker-cell clickable" data-row-ticker="${escapeHTML(item.ticker)}" title="Click to open Deep Value Audit">
+                        ${escapeHTML(item.ticker)}${riskPillHtml}${archBadge}${qualityBadge}${pfBadge}${jnBadge}
+                        <span class="name-sub">${nameSub}</span>
+                    </td>
+                    <td>${formatCurrency(item.price)}</td>
+                    <td class="${qvCls}"><strong>${item.qv_score != null ? item.qv_score.toFixed(1) : '-'}</strong></td>
+                    <td class="${qCls}">${item.quality_score != null ? item.quality_score.toFixed(1) : '-'}</td>
+                    <td class="${vCls}">${item.value_score != null ? item.value_score.toFixed(1) : '-'}</td>
+                    <td class="${roicClass}">${formatPercent(item.roic)}</td>
+                    <td class="${gpCls}">${formatPercent(item.gross_profitability)}</td>
+                    <td class="${mrgCls}"${mrgTip ? ` title="${escapeHTML(mrgTip)}"` : ''}>${escapeHTML(mrgTxt)}</td>
+                    <td class="${fcfNCls}">${formatPercent(item.normalized_fcf_ev)}</td>
+                    <td class="${ebitCls}">${formatPercent(item.ebit_ev)}</td>
+                    <td class="${revDcfCls}">${item.implied_fcf_growth != null ? `${item.implied_fcf_growth.toFixed(1)}%` : '-'}</td>
+                    <td class="${pioCls}">${item.piotroski_score != null ? `${item.piotroski_score}/9` : '-'}</td>
+                    <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
+                    ${getExternalLinksHTML(item.ticker)}
+                </tr>`;
+            } else if (strat === 'deep_value') {
+                const fcfEvCls = item.fcf_ev > 8 ? 'good-metric' : (item.fcf_ev <= 0 ? 'bad-metric' : '');
+                const fcf3Cls = item.fcf_ev_3y > 7 ? 'good-metric' : (item.fcf_ev_3y <= 0 ? 'bad-metric' : '');
+                const oeCls = item.owner_earnings_ev > 7 ? 'good-metric' : (item.owner_earnings_ev <= 0 ? 'bad-metric' : '');
+                const ebitCls = item.ebit_ev > 10 ? 'good-metric' : (item.ebit_ev <= 0 ? 'bad-metric' : '');
+                const revDcfCls = (item.implied_fcf_growth != null && item.implied_fcf_growth <= 0) ? 'good-metric' : (item.implied_fcf_growth > 12 ? 'bad-metric' : '');
+                const shCls = item.shareholder_yield > 6 ? 'good-metric' : (item.shareholder_yield < 0 ? 'bad-metric' : '');
+                const pioCls = item.piotroski_score >= 7 ? 'good-metric' : (item.piotroski_score != null && item.piotroski_score < 5 ? 'bad-metric' : '');
+
+                rowHTML += `<tr class="${rankClass}">
+                    ${cmpCell}
+                    <td style="font-size: 1.05rem; text-align: center;"${rankTitle ? ` title="${escapeHTML(rankTitle)}"` : ''}>${rankDisplayVal || '-'} ${rankIcon}${rankSub}</td>
+                    <td class="ticker-cell clickable" data-row-ticker="${escapeHTML(item.ticker)}" title="Click to open Deep Value Audit">
+                        ${escapeHTML(item.ticker)}${riskPillHtml}${archBadge}${qualityBadge}${pfBadge}${jnBadge}
+                        <span class="name-sub">${nameSub}</span>
+                    </td>
+                    <td>${formatCurrency(item.price)}</td>
+                    <td class="${fcfEvCls}">${formatPercent(item.fcf_ev)}</td>
+                    <td class="${fcf3Cls}">${formatPercent(item.fcf_ev_3y)}</td>
+                    <td>${escapeHTML(item.fcf_consistency || '-')}</td>
+                    <td class="${oeCls}">${formatPercent(item.owner_earnings_ev)}</td>
+                    <td class="${ebitCls}">${formatPercent(item.ebit_ev)}</td>
+                    <td class="${revDcfCls}">${item.implied_fcf_growth != null ? `${item.implied_fcf_growth.toFixed(1)}%` : '-'}</td>
+                    <td class="${shCls}">${formatPercent(item.shareholder_yield)}</td>
+                    <td class="${roicClass}">${formatPercent(item.roic)}</td>
+                    <td class="${pioCls}">${item.piotroski_score != null ? `${item.piotroski_score}/9` : '-'}</td>
+                    <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
+                    <td>${formatLiquidity(item.adtv)}</td>
+                    ${getExternalLinksHTML(item.ticker)}
+                </tr>`;
+            } else if (strat === 'acquirer') {
+                const ebitCls = item.ebit_ev > 10 ? 'good-metric' : (item.ebit_ev <= 0 ? 'bad-metric' : '');
+                const fcfEvCls = item.fcf_ev > 8 ? 'good-metric' : (item.fcf_ev <= 0 ? 'bad-metric' : '');
+                const oeCls = item.owner_earnings_ev > 7 ? 'good-metric' : (item.owner_earnings_ev <= 0 ? 'bad-metric' : '');
+                const ncCls = item.net_cash_pct_mcap > 15 ? 'good-metric' : (item.net_cash_pct_mcap < -50 ? 'bad-metric' : '');
+                const tbvCls = (item.p_tbv != null && item.p_tbv > 0 && item.p_tbv <= 1.2) ? 'good-metric' : (item.p_tbv > 4 ? 'bad-metric' : '');
+                const revDcfCls = (item.implied_fcf_growth != null && item.implied_fcf_growth <= 0) ? 'good-metric' : (item.implied_fcf_growth > 12 ? 'bad-metric' : '');
+                const pioCls = item.piotroski_score >= 7 ? 'good-metric' : (item.piotroski_score != null && item.piotroski_score < 5 ? 'bad-metric' : '');
+
+                rowHTML += `<tr class="${rankClass}">
+                    ${cmpCell}
+                    <td style="font-size: 1.05rem; text-align: center;"${rankTitle ? ` title="${escapeHTML(rankTitle)}"` : ''}>${rankDisplayVal || '-'} ${rankIcon}${rankSub}</td>
+                    <td class="ticker-cell clickable" data-row-ticker="${escapeHTML(item.ticker)}" title="Click to open Deep Value Audit">
+                        ${escapeHTML(item.ticker)}${riskPillHtml}${archBadge}${qualityBadge}${pfBadge}${jnBadge}
+                        <span class="name-sub">${nameSub}</span>
+                    </td>
+                    <td>${formatCurrency(item.price)}</td>
+                    <td class="${ebitCls}">${formatPercent(item.ebit_ev)}</td>
+                    <td class="${fcfEvCls}">${formatPercent(item.fcf_ev)}</td>
+                    <td class="${oeCls}">${formatPercent(item.owner_earnings_ev)}</td>
+                    <td class="${ncCls}">${formatPercent(item.net_cash_pct_mcap)}</td>
+                    <td class="${tbvCls}">${formatNumber(item.p_tbv)}</td>
+                    <td class="${revDcfCls}">${item.implied_fcf_growth != null ? `${item.implied_fcf_growth.toFixed(1)}%` : '-'}</td>
+                    <td class="${roicClass}">${formatPercent(item.roic)}</td>
+                    <td class="${pioCls}">${item.piotroski_score != null ? `${item.piotroski_score}/9` : '-'}</td>
+                    <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
+                    <td>${formatLiquidity(item.adtv)}</td>
+                    ${getExternalLinksHTML(item.ticker)}
+                </tr>`;
+            } else {
+                rowHTML += `<tr class="${rankClass}">
+                    ${cmpCell}
+                    <td style="font-size: 1.1rem; text-align: center;"${rankTitle ? ` title="${escapeHTML(rankTitle)}"` : ''}>${rankDisplayVal || '-'} ${rankIcon}${rankSub}</td>
+                    <td class="ticker-cell clickable" data-row-ticker="${escapeHTML(item.ticker)}" title="Click to open Deep Value Audit">
+                        ${escapeHTML(item.ticker)}${riskPillHtml}${archBadge}${qualityBadge}${pfBadge}${jnBadge}
+                        <span class="name-sub">${nameSub}</span>
+                    </td>
+                    <td>${formatCurrency(item.price)}</td>
+                    <td class="${pegClass}" title="${escapeHTML(pegTooltip)}">${pegDisplay}</td>
+                    <td class="${fcfClass}" ${fcfTitle ? `title="${escapeHTML(fcfTitle)}"` : ''}>${fcfDisplay}</td>
+                    <td class="${peClass}">${formatNumber(item.pe)}</td>
+                    <td class="${(item.p_a != null && item.p_a < 1) ? 'good-metric' : (item.p_a != null && item.p_a > 3 ? 'bad-metric' : '')}">${formatNumber(item.p_a)}</td>
+                    <td class="${(item.eps != null && item.eps > 0) ? 'good-metric' : (item.eps != null && item.eps < 0 ? 'bad-metric' : '')}">${formatNumber(item.eps)}</td>
+                    <td class="${eyClass}" title="Earnings Yield: EPS / Price">${formatPercent(item.earnings_yield)}</td>
+                    <td class="${debtEbitClass}">${formatNumber(item.debt_ebit)}</td>
+                    <td class="${roicClass}">${formatPercent(item.roic)}</td>
+                    <td class="${roeClass}">${formatPercent(item.roe)}</td>
+                    <td class="${marginClass}">${formatPercent(item.net_margin)}</td>
+                    <td class="${dyClass}">${formatPercent(item.dividend_yield)}</td>
+                    <td class="${magicClass}" style="text-align: center; font-weight: 600;" title="${escapeHTML(magicTooltip)}">${magicDisplay}</td>
+                    ${getExternalLinksHTML(item.ticker)}
+                </tr>`;
+            }
         } else if (type === 'reit') {
             let rankIcon = '';
             let rankClass = '';
@@ -654,9 +1003,16 @@ export function renderTableBody(data, type) {
                 priceStyle = 'color: #00FF9F;';
             }
 
+            const tkUpper = String(item.ticker || '').toUpperCase();
+            const tkClean = tkUpper.replace('.SA', '');
+            const pfBadge = (state.portfolioTickers.has(tkUpper) || state.portfolioTickers.has(tkClean))
+                ? ` <span title="In Portfolio" style="font-size:0.72rem;">💼</span>` : '';
+            const jnBadge = (state.journalTickers.has(tkUpper) || state.journalTickers.has(tkClean))
+                ? ` <span title="Active/Watching Thesis in Journal" style="font-size:0.72rem;">📓</span>` : '';
+
             rowHTML += `
-            <td class="ticker-cell">
-                ${item.ticker}
+            <td class="ticker-cell clickable" data-row-ticker="${escapeHTML(item.ticker)}" title="Click to open Intrinsic Valuation">
+                ${escapeHTML(item.ticker)}${pfBadge}${jnBadge}
                 <span class="name-sub">${nameSub}</span>
             </td>
             <td style="${priceStyle}">${formatCurrency(item.price)}</td>
@@ -678,7 +1034,7 @@ export function renderTableBody(data, type) {
 
                 rowHTML += `
                     <td>${item.ceiling_price !== null && item.ceiling_price !== undefined ? formatCurrency(item.ceiling_price) : '-'}</td>
-                    <td class="${dyClass}" ${dyTitle ? `title="${dyTitle}"` : ''}>${formatPercent(item.dividend_yield)}</td>
+                    <td class="${dyClass}" ${dyTitle ? `title="${escapeHTML(dyTitle)}"` : ''}>${formatPercent(item.dividend_yield)}</td>
                     <td class="${ffoClass}">${formatPercent(item.ffo_yield)}</td>
                     <td class="${pVpaClass}">${formatNumber(item.p_vpa)}</td>
                     <td class="${item.dy_cagr > 0 ? 'good-metric' : (item.dy_cagr < 0 ? 'bad-metric' : '')}">${formatPercent(item.dy_cagr)}</td>
@@ -772,35 +1128,69 @@ export function renderTableBody(data, type) {
     }
     dom.tableBody.innerHTML = html;
     applyColumnOrderToBody();
-    dom.tableBody.querySelectorAll('.ext-link-val').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            callbacks.openValuationModal(btn.dataset.valTicker, 'auto');
-        });
-    });
-    dom.tableBody.querySelectorAll('.ext-link-chat').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            callbacks.openChatWithTicker(btn.dataset.chatTicker);
-        });
-    });
-    if (type === 'news') {
-        const showAllBtn = document.getElementById('news-show-all-btn');
-        if (showAllBtn) {
-            showAllBtn.addEventListener('click', () => {
-                state.newsShowAll = true;
-                renderTableBody(data, type);
-            });
+}
+
+export function initTableEvents() {
+    if (!dom.tableBody) return;
+    dom.tableBody.addEventListener('change', (e) => {
+        const cmpBox = e.target.closest('.cmp-checkbox');
+        if (!cmpBox) return;
+        const tk = String(cmpBox.dataset.cmpTicker || '').toUpperCase();
+        if (!tk) return;
+        if (cmpBox.checked) {
+            if (state.selectedCompareTickers.size >= 4) {
+                cmpBox.checked = false;
+                showToast('Selecione no máximo 4 ações para comparar.', 'error');
+                return;
+            }
+            state.selectedCompareTickers.add(tk);
+        } else {
+            state.selectedCompareTickers.delete(tk);
         }
-        dom.tableBody.querySelectorAll('.news-asset-link').forEach(link => {
-            link.addEventListener('click', (e) => {
-                e.preventDefault();
-                const asset = link.dataset.asset;
-                const targetTab = link.dataset.targetTab || 'br-stocks';
-                callbacks.openTickerDrawer(asset, targetTab);
-            });
-        });
-    }
-    callbacks.notifyChatContextChanged();
+        updateTableStatusBar(getFilteredData(), state.currentData.length, TAB_CONFIG[state.currentTab]?.type);
+    });
+    dom.tableBody.addEventListener('click', (e) => {
+        if (e.target.closest('.cmp-checkbox')) return;
+        const auditBtn = e.target.closest('.ext-link-audit');
+        if (auditBtn) {
+            e.stopPropagation();
+            const t = auditBtn.dataset.auditTicker;
+            const item = state.currentData.find(r => String(r.ticker || '').toUpperCase() === String(t || '').toUpperCase()) || null;
+            callbacks.openAuditModal(t, item);
+            return;
+        }
+        const valBtn = e.target.closest('.ext-link-val');
+        if (valBtn) {
+            e.stopPropagation();
+            callbacks.openValuationModal(valBtn.dataset.valTicker, 'auto');
+            return;
+        }
+        const showAllBtn = e.target.closest('#news-show-all-btn');
+        if (showAllBtn) {
+            state.newsShowAll = true;
+            renderTableBody(getFilteredData(), TAB_CONFIG[state.currentTab].type);
+            return;
+        }
+        const assetLink = e.target.closest('.news-asset-link');
+        if (assetLink) {
+            e.preventDefault();
+            const asset = assetLink.dataset.asset;
+            const targetTab = assetLink.dataset.targetTab || 'br-stocks';
+            callbacks.openTickerDrawer(asset, targetTab);
+            return;
+        }
+        const tickerCell = e.target.closest('.ticker-cell.clickable');
+        if (tickerCell) {
+            const t = tickerCell.dataset.rowTicker;
+            if (!t) return;
+            const tabType = TAB_CONFIG[state.currentTab]?.type;
+            if (tabType === 'stock') {
+                const item = state.currentData.find(r => String(r.ticker || '').toUpperCase() === String(t).toUpperCase()) || null;
+                callbacks.openAuditModal(t, item);
+            } else if (tabType === 'reit') {
+                callbacks.openValuationModal(t, 'auto');
+            }
+        }
+    });
 }
 

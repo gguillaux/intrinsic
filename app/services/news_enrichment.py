@@ -7,12 +7,27 @@ Reads cached fundamentals from `ParsedMetricsCache` in a single query and maps
 """
 import json
 import logging
+import threading
+import time
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ..models import ParsedMetricsCache
 from .news_classifier import extract_ticker_root
 
 logger = logging.getLogger(__name__)
+
+_CACHE_TTL_SECONDS = 60.0
+_CACHE_LOCK = threading.Lock()
+_CACHED_BY_ROOT: Optional[Dict[str, List[Tuple[str, Dict[str, Any]]]]] = None
+_CACHED_AT: float = 0.0
+
+
+def invalidate_metrics_lookup_cache() -> None:
+    """Invalidates the short-TTL in-memory ParsedMetricsCache lookup map."""
+    global _CACHED_BY_ROOT, _CACHED_AT
+    with _CACHE_LOCK:
+        _CACHED_BY_ROOT = None
+        _CACHED_AT = 0.0
 
 # Preferred share-class suffix order when disambiguating stocks vs FIIs
 _STOCK_SUFFIX_ORDER = ("4", "3", "11", "5", "6")
@@ -31,8 +46,14 @@ def _suffix_rank(ticker: str, instrument: Optional[str]) -> int:
 def build_cache_by_root() -> Dict[str, List[Tuple[str, Dict[str, Any]]]]:
     """
     Loads all valid cached ticker payloads from `ParsedMetricsCache` grouped by
-    4-char uppercase root. Skips internal keys like `__MACRO_BCB__` and errors.
+    4-char uppercase root. Cached in memory for 60s and invalidated on writes.
     """
+    global _CACHED_BY_ROOT, _CACHED_AT
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        if _CACHED_BY_ROOT is not None and (now - _CACHED_AT) < _CACHE_TTL_SECONDS:
+            return _CACHED_BY_ROOT
+
     by_root: Dict[str, List[Tuple[str, Dict[str, Any]]]] = {}
     try:
         for rec in ParsedMetricsCache.select(ParsedMetricsCache.ticker, ParsedMetricsCache.data).iterator():
@@ -50,6 +71,10 @@ def build_cache_by_root() -> Dict[str, List[Tuple[str, Dict[str, Any]]]]:
                 by_root.setdefault(root, []).append((ticker, payload))
     except Exception as e:
         logger.debug("Metrics cache lookup skipped: %s", e)
+
+    with _CACHE_LOCK:
+        _CACHED_BY_ROOT = by_root
+        _CACHED_AT = time.monotonic()
     return by_root
 
 

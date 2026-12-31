@@ -1,10 +1,34 @@
 /**
- * About App tab: loads README.md via /api/readme and renders Markdown + Mermaid diagrams.
+ * About App tab: loads README.md via /api/readme and renders sanitized Markdown + Mermaid diagrams.
  */
 import { API_BASE, dom } from './state.js';
 import { escapeHTML } from './utils.js';
 
 let aboutLoaded = false;
+
+function sanitizeHtml(html) {
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const forbidden = template.content.querySelectorAll('script, iframe, object, embed, style');
+    forbidden.forEach(el => el.remove());
+
+    template.content.querySelectorAll('*').forEach(el => {
+        for (const attr of Array.from(el.attributes)) {
+            const name = attr.name.toLowerCase();
+            const val = (attr.value || '').trim().toLowerCase();
+            if (name.startsWith('on')) {
+                el.removeAttribute(attr.name);
+            } else if ((name === 'href' || name === 'src' || name === 'xlink:href') && val.startsWith('javascript:')) {
+                el.removeAttribute(attr.name);
+            }
+        }
+    });
+    return template.innerHTML;
+}
+
+export function resetAboutTheme() {
+    aboutLoaded = false;
+}
 
 export async function loadAboutPage() {
     if (!dom.aboutContent || aboutLoaded) return;
@@ -24,13 +48,13 @@ export async function loadAboutPage() {
             const text = typeof codeObj === 'string' ? codeObj : codeObj.text;
             const lang = typeof codeObj === 'string' ? arguments[1] : codeObj.lang;
             if (lang === 'mermaid') {
-                return `<div class="mermaid">${text}</div>`;
+                return `<div class="mermaid">${escapeHTML(text)}</div>`;
             }
             return origCode(codeObj);
         };
 
-        marked.setOptions({ renderer, gfm: true, breaks: false });
-        dom.aboutContent.innerHTML = marked.parse(fixedMarkdown);
+        const markedInstance = new marked.Marked({ renderer, gfm: true, breaks: false });
+        dom.aboutContent.innerHTML = sanitizeHtml(markedInstance.parse(fixedMarkdown));
 
         if (typeof mermaid !== 'undefined') {
             mermaid.initialize({

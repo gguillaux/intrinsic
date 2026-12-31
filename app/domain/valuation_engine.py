@@ -121,6 +121,44 @@ def _dcf_per_share_deterministic(
     }
 
 
+def compute_reverse_dcf_growth(
+    current_price: float,
+    base_fcf: float,
+    terminal_growth: float,
+    wacc: float,
+    net_debt: float,
+    minority_interest: float,
+    shares_outstanding: float,
+    years: int = 5,
+) -> Optional[float]:
+    """
+    Reverse DCF via binary search: returns the implied 5-year FCF CAGR (%)
+    for which the deterministic DCF fair value equals `current_price`.
+    """
+    if current_price <= 0 or base_fcf <= 0 or shares_outstanding <= 0 or wacc - terminal_growth < 0.01:
+        return None
+    low, high = -0.30, 0.80
+    val_low = _dcf_per_share_deterministic(
+        base_fcf, low, terminal_growth, wacc, net_debt, minority_interest, shares_outstanding, years
+    )["per_share"]
+    val_high = _dcf_per_share_deterministic(
+        base_fcf, high, terminal_growth, wacc, net_debt, minority_interest, shares_outstanding, years
+    )["per_share"]
+    if current_price < val_low or current_price > val_high:
+        return None
+
+    for _ in range(40):
+        mid = (low + high) / 2.0
+        pv = _dcf_per_share_deterministic(
+            base_fcf, mid, terminal_growth, wacc, net_debt, minority_interest, shares_outstanding, years
+        )["per_share"]
+        if pv < current_price:
+            low = mid
+        else:
+            high = mid
+    return round(((low + high) / 2.0) * 100.0, 2)
+
+
 def compute_dcf_valuation(
     ticker: str,
     current_price: float,
@@ -209,6 +247,17 @@ def compute_dcf_valuation(
                 cells.append(round(cell_det["per_share"], 2))
         sens_rows.append({"label": f"{w_val*100:.1f}%", "values": cells})
 
+    implied_growth = compute_reverse_dcf_growth(
+        current_price=current_price,
+        base_fcf=base_fcf,
+        terminal_growth=terminal_growth,
+        wacc=wacc,
+        net_debt=net_debt,
+        minority_interest=minority_interest,
+        shares_outstanding=shares_outstanding,
+        years=years,
+    )
+
     return {
         "ticker": ticker,
         "model": "dcf",
@@ -219,6 +268,7 @@ def compute_dcf_valuation(
         "fair_value_base": base_val,
         "fair_value_bull": bull_val,
         "margin_of_safety_pct": _margin_of_safety(base_val, current_price),
+        "implied_growth_pct": implied_growth,
         "tv_share_pct": round(det["tv_share"] * 100.0, 1),
         "warnings": warnings,
         "assumptions": {

@@ -42,7 +42,7 @@
                     <span class="icon">🏠</span> US REITs
                 </button>
                 
-                <div class="nav-section-title mt-4">BRZ MARKETS INFO</div>
+                <div class="nav-section-title mt-4">MARKETS INFO</div>
                 <button class="nav-item" data-tab="b3-indices">
                     <span class="icon">⚙️</span> B3 Indices
                 </button>
@@ -54,7 +54,10 @@
                 </button>
             </nav>
 
-            <div class="theme-toggle-container" style="margin-top: auto; padding-top: 2rem;">
+            <div class="theme-toggle-container" style="margin-top: auto; padding-top: 2rem; display: flex; flex-direction: column; gap: 0.45rem;">
+                <button id="scanner-open-btn" class="btn" style="width: 100%; border: 1px solid var(--border); background: transparent; color: var(--text-in-sidebar);" title="Wide-universe Deep Value background scanner">🔭 SCANNER</button>
+                <button id="journal-btn" class="btn" style="width: 100%; border: 1px solid var(--border); background: transparent; color: var(--text-in-sidebar);">📓 JOURNAL</button>
+                <button id="portfolio-btn" class="btn" style="width: 100%; border: 1px solid var(--border); background: transparent; color: var(--text-in-sidebar);">💼 PORTFOLIO</button>
                 <button id="settings-btn" class="btn" style="width: 100%; border: 1px solid var(--border); background: transparent; color: var(--text-in-sidebar);">[ SETTINGS CONFIG ]</button>
             </div>
         </aside>
@@ -107,7 +110,21 @@
                         <button type="button" id="news-proventos-btn" class="news-filter-pill active" title="View upcoming & recent Dividends / JCP / FII Rendimentos for your watchlist">📅 Proventos</button>
                         <button type="button" id="news-alerts-btn" class="news-filter-pill" title="Enable browser notifications for Material filings on your watchlist">🔔 Alerts</button>
                     </div>
-                    <button class="btn btn-primary" id="export-btn" style="display: none; margin-right: 0.5rem; background: var(--success); color: var(--bg-surface);">EXPORT EXCEL</button>
+                    <button class="btn btn-primary" id="export-btn" style="display: none; background: var(--success); color: var(--bg-surface);" title="Export filtered rows to CSV">⬇ CSV</button>
+                    <select id="strategy-select" class="dv-toolbar-select" style="display: none;" title="Ranking strategy for stocks">
+                        <option value="default">Rank: Default</option>
+                        <option value="quality_value">👑 Quality Barata (Q×V)</option>
+                        <option value="deep_value">💎 Deep Value Seguro</option>
+                        <option value="acquirer">🛡️ Acquirer + Net Cash</option>
+                    </select>
+                    <button type="button" class="btn" id="dv-safe-only-toggle" style="display: none;" title="Show only low/moderate risk Deep Value passing stocks">🛡 SAFE ONLY</button>
+                    <button type="button" class="btn" id="sector-rank-toggle" style="display: none;" title="Show peer-relative ranking within each sector">🏭 SECTOR RANK</button>
+                    <div id="fii-type-bar" class="fii-type-bar" style="display: none;">
+                        <button type="button" class="news-filter-pill active" data-fii-type="all">All</button>
+                        <button type="button" class="news-filter-pill" data-fii-type="tijolo">Tijolo</button>
+                        <button type="button" class="news-filter-pill" data-fii-type="papel">Papel</button>
+                        <button type="button" class="news-filter-pill" data-fii-type="fof">FoF</button>
+                    </div>
                     <button type="button" class="btn" id="hide-mreits-toggle" style="display: none;" title="Hide Mortgage REITs (mREITs)">🏠 HIDE mREITs</button>
                     <button class="btn" id="view-toggle-btn" style="display: none;" title="Toggle between table and valuation grid views">🍩 GRID</button>
                     <div class="search-box">
@@ -115,7 +132,6 @@
                     </div>
                         <button class="btn btn-primary" id="refresh-btn">REFRESH</button>
                     </div>
-                    <button type="button" class="btn btn-chat-toggle" id="ai-chat-toggle-btn" title="Open embedded AI Analyst chat">💬 AI CHAT</button>
                 </div>
             </header>
 
@@ -213,6 +229,13 @@
                     <span id="index-override-text"></span>
                     <button type="button" id="index-override-reset-btn" class="news-filter-pill active">↩ Back to my list</button>
                 </div>
+                <div id="table-status-bar" class="table-status-bar" style="display: none;">
+                    <span id="table-status-text"></span>
+                    <div style="display: flex; gap: 0.4rem; align-items: center;">
+                        <button type="button" id="compare-open-btn" class="news-filter-pill active" style="display: none;">⚖️ Comparar (0)</button>
+                        <button type="button" id="clear-filters-btn" class="news-filter-pill" style="display: none;">✕ Limpar filtros</button>
+                    </div>
+                </div>
                 <div class="table-container" id="table-view">
                     <table id="valuation-table">
                         <thead>
@@ -260,82 +283,6 @@
                 </div>
             </section>
         </main>
-
-        <!-- Embedded Right-Side AI Analyst Chat Drawer -->
-        <aside id="ai-chat-drawer" class="ai-chat-drawer" aria-label="AI Analyst Chat">
-            <div class="ai-chat-header">
-                <div class="ai-chat-title-wrap">
-                    <span class="ai-chat-title">🤖 AI ANALYST</span>
-                    <span id="ai-chat-status" class="ai-chat-status disconnected">Disconnected</span>
-                </div>
-                <div class="ai-chat-header-actions">
-                    <button type="button" id="ai-chat-connect-btn" class="news-filter-pill" title="Configure LLM provider">⚙ Connect</button>
-                    <button type="button" id="ai-chat-clear-btn" class="news-filter-pill" title="Clear conversation">🗑</button>
-                    <button type="button" id="ai-chat-close-btn" class="news-filter-pill" aria-label="Close AI chat">✕</button>
-                </div>
-            </div>
-
-            <div id="ai-chat-connect-panel" class="ai-chat-connect-panel" style="display: none;">
-                <div id="ai-chat-provider-tabs" class="ai-chat-provider-tabs"></div>
-
-                <div id="ai-chat-ready-banner" class="ai-chat-ready-banner" style="display: none;">
-                    <span id="ai-chat-ready-text">✓ Ready</span>
-                    <button type="button" id="ai-chat-ready-close" class="news-filter-pill active">Start Chatting →</button>
-                </div>
-
-                <div id="ai-chat-native-oauth-wrap" class="ai-chat-native-oauth-wrap" style="display: none;">
-                    <button type="button" id="ai-chat-native-oauth-btn" class="btn btn-primary ai-chat-oauth-btn">🔐 Sign in</button>
-                    <div id="ai-chat-oauth-note" class="ai-chat-oauth-note"></div>
-                    <div id="ai-chat-oauth-setup" class="ai-chat-oauth-setup" style="display: none;"></div>
-                </div>
-
-                <div class="ai-chat-field">
-                    <label for="ai-chat-model-input">Model</label>
-                    <input type="text" id="ai-chat-model-input" list="ai-chat-model-list" placeholder="Select or type model ID">
-                    <datalist id="ai-chat-model-list"></datalist>
-                </div>
-
-                <details id="ai-chat-manual-key-details" class="ai-chat-manual-details">
-                    <summary>Or paste API key manually</summary>
-                    <div id="ai-chat-key-wrap" class="ai-chat-field" style="margin-top: 0.45rem;">
-                        <div class="ai-chat-field-row">
-                            <label for="ai-chat-key-input">API Key</label>
-                            <a id="ai-chat-key-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" class="ai-chat-key-link">Get key ↗</a>
-                        </div>
-                        <input type="password" id="ai-chat-key-input" autocomplete="off" placeholder="Paste your API key...">
-                        <div id="ai-chat-env-hint" class="ai-chat-env-hint" style="display: none;">✓ Server env key detected (optional to override)</div>
-                    </div>
-                </details>
-
-                <div class="ai-chat-connect-actions">
-                    <button type="button" id="ai-chat-save-btn" class="btn btn-primary">Test &amp; Connect</button>
-                    <button type="button" id="ai-chat-disconnect-btn" class="btn">Disconnect</button>
-                </div>
-                <div id="ai-chat-connect-feedback" class="ai-chat-connect-feedback"></div>
-                <div class="ai-chat-privacy-note">Tokens stay in your browser localStorage (or server .env) and are never stored in the database.</div>
-            </div>
-
-            <div id="ai-chat-context-bar" class="ai-chat-context-bar">
-                <div class="ai-chat-context-top">
-                    <label class="ai-chat-include-label" title="Include up to 25 visible rows from the current tab">
-                        <input type="checkbox" id="ai-chat-include-tab" checked>
-                        <span id="ai-chat-tab-badge">Tab: BR Stocks</span>
-                    </label>
-                    <span id="ai-chat-token-est" class="ai-chat-token-est">~0.0k tok</span>
-                </div>
-                <div id="ai-chat-pinned-list" class="ai-chat-pinned-list"></div>
-            </div>
-
-            <div id="ai-chat-messages" class="ai-chat-messages"></div>
-
-            <div class="ai-chat-composer">
-                <textarea id="ai-chat-input" rows="2" placeholder="Ask about this tab, rankings, yield traps, or pinned securities... (Enter to send, Shift+Enter for newline)"></textarea>
-                <div class="ai-chat-composer-actions">
-                    <button type="button" id="ai-chat-stop-btn" class="btn ai-chat-stop-btn" style="display: none;">■ Stop</button>
-                    <button type="button" id="ai-chat-send-btn" class="btn btn-primary">Send ↵</button>
-                </div>
-            </div>
-        </aside>
     </div>
 
     <!-- Settings Modal -->
@@ -414,9 +361,15 @@
                     <input type="number" id="config-selic" class="settings-field-input" placeholder="e.g. 10.50" step="0.01">
                 </div>
             </div>
+
+            <label class="settings-field-label" style="margin-top: 0.5rem;">ADMIN API KEY (optional, session only)</label>
+            <input type="password" id="config-admin-key" class="settings-field-input mb-md" autocomplete="off" placeholder="Only needed if ADMIN_API_KEY is set in .env">
             
-            <div class="settings-actions-row">
+            <div class="settings-actions-row" style="flex-wrap: wrap;">
                 <button id="theme-toggle-btn" class="btn">[ TOGGLE THEME ]</button>
+                <button type="button" id="backup-export-btn" class="btn">⬇ BACKUP JSON</button>
+                <button type="button" id="backup-import-btn" class="btn">⬆ RESTAURAR JSON</button>
+                <input type="file" id="backup-file-input" accept=".json" style="display: none;">
                 <button id="clear-cache-btn" class="btn btn-danger-outline">[ PURGE CACHE ]</button>
             </div>
             
@@ -424,6 +377,33 @@
                 <button id="settings-cancel" class="btn" style="border: none; color: var(--text-secondary);">Cancel</button>
                 <button id="settings-save" class="btn btn-primary btn-accent">SAVE &amp; RELOAD</button>
             </div>
+        </div>
+    </div>
+
+    <!-- Portfolio Mode Modal -->
+    <div id="portfolio-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card" style="max-width: 1050px; width: 94vw;">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.15rem;">💼 Portfolio Mode</h2>
+                    <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;">Track quantities, avg cost, YoC, P&amp;L, projected income &amp; BRL/USD allocation</div>
+                </div>
+                <button type="button" id="portfolio-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+            </div>
+            <form id="portfolio-form" class="portfolio-form">
+                <input type="text" id="pf-ticker" placeholder="Ticker (e.g. PETR4, O)" required>
+                <select id="pf-class">
+                    <option value="br-stocks">BR Stock</option>
+                    <option value="br-fiis">BR FII</option>
+                    <option value="us-stocks">US Stock</option>
+                    <option value="us-reits">US REIT</option>
+                </select>
+                <input type="number" id="pf-qty" step="any" min="0.0001" placeholder="Quantity" required>
+                <input type="number" id="pf-avg" step="any" min="0" placeholder="Avg Price" required>
+                <button type="submit" class="btn btn-primary">＋ Save</button>
+                <span id="portfolio-feedback" style="font-size: 0.72rem; color: var(--text-secondary);"></span>
+            </form>
+            <div id="portfolio-body" class="proventos-modal-body"></div>
         </div>
     </div>
 
@@ -442,7 +422,8 @@
                         <option value="justified_pb">Justified P/B (Banks)</option>
                         <option value="ddm">Gordon DDM (FIIs/REITs)</option>
                     </select>
-                    <button type="button" id="val-ask-ai-btn" class="news-filter-pill active" title="Pin this security in AI Analyst chat">💬 Ask AI</button>
+                    <button type="button" id="val-audit-btn" class="news-filter-pill" title="Open Deep Value 4-year audit">🛡️ Audit</button>
+                    <button type="button" id="val-journal-btn" class="news-filter-pill active" title="Save thesis with Fair Value as target price">📓 Salvar Tese</button>
                     <button type="button" id="val-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
                 </div>
             </div>
@@ -468,6 +449,150 @@
         </div>
     </div>
 
+    <!-- Deep Value 4-Year Audit Modal -->
+    <div id="audit-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card" style="max-width: 1020px; width: 94vw;">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 id="audit-modal-title" style="margin: 0; font-size: 1.15rem;">🛡️ Deep Value Audit</h2>
+                    <div id="audit-modal-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;"></div>
+                </div>
+                <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap;">
+                    <button type="button" id="audit-journal-btn" class="news-filter-pill active" title="Save or update conviction thesis in Journal">📓 Salvar Tese</button>
+                    <button type="button" id="audit-val-btn" class="news-filter-pill" title="Open Intrinsic Valuation model">📐 Valuation</button>
+                    <button type="button" id="audit-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div id="audit-modal-body" class="proventos-modal-body"></div>
+        </div>
+    </div>
+
+    <!-- Wide-Universe Deep Value Scanner Modal -->
+    <div id="scanner-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card" style="max-width: 1200px; width: 96vw;">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.15rem;">🔭 Wide-Universe Deep Value Scanner</h2>
+                    <div id="scanner-subtitle" style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;">Scan small/mid-cap index universes in the background and filter all cached stocks</div>
+                </div>
+                <button type="button" id="scanner-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+            </div>
+            <div class="scanner-controls">
+                <select id="scanner-market-select">
+                    <option value="BR">🇧🇷 Brazil (B3)</option>
+                    <option value="US">🇺🇸 United States</option>
+                </select>
+                <select id="scanner-index-select"></select>
+                <label class="scanner-inline-check"><input type="checkbox" id="scanner-force-check"> Force refresh</label>
+                <button type="button" id="scanner-start-btn" class="btn btn-primary btn-accent">▶ Start Scan</button>
+                <span class="scanner-sep"></span>
+                <select id="scanner-strategy-select">
+                    <option value="quality_value">👑 Quality Barata (Q×V)</option>
+                    <option value="deep_value">💎 Deep Value Seguro</option>
+                    <option value="acquirer">🛡️ Acquirer + Net Cash</option>
+                </select>
+                <select id="scanner-min-quality" title="Minimum Quality Score (0..100)">
+                    <option value="">Qualidade: Todas</option>
+                    <option value="60">Qualidade: 60+</option>
+                    <option value="70">Qualidade: 70+</option>
+                    <option value="80">Qualidade: 80+</option>
+                </select>
+                <select id="scanner-risk-select">
+                    <option value="">Risk: Any</option>
+                    <option value="low">Low only</option>
+                    <option value="moderate">Low + Moderate</option>
+                </select>
+                <input type="number" id="scanner-min-fcf" step="0.5" placeholder="Min FCF/EV %" style="width: 112px;">
+                <input type="number" id="scanner-min-pio" min="0" max="9" step="1" placeholder="Min F-Score" style="width: 102px;">
+                <select id="scanner-min-adtv" title="Minimum average daily trading volume">
+                    <option value="">ADTV: Qualquer</option>
+                    <option value="500000">ADTV: 500k+</option>
+                    <option value="2000000">ADTV: 2M+</option>
+                    <option value="10000000">ADTV: 10M+</option>
+                    <option value="50000000">ADTV: 50M+</option>
+                </select>
+                <select id="scanner-archetype-select" title="Filter by Deep Value archetype">
+                    <option value="">Archetype: All</option>
+                    <option value="quality">🏰 Quality on Sale</option>
+                    <option value="net_cash">💰 Net-Cash</option>
+                    <option value="cannibal">🔁 Cannibal</option>
+                    <option value="financial">🏦 Financial</option>
+                    <option value="deep_value">💎 Deep Value</option>
+                </select>
+                <label class="scanner-inline-check" title="Deduplicate B3 ON/PN/Unit share classes (keeps highest ADTV)"><input type="checkbox" id="scanner-dedupe-check" checked> 1/empresa</label>
+                <label class="scanner-inline-check"><input type="checkbox" id="scanner-passing-check" checked> Only DV Pass</label>
+                <button type="button" id="scanner-filter-btn" class="news-filter-pill active">↻ Filter</button>
+                <button type="button" id="scanner-export-btn" class="news-filter-pill" title="Export filtered scanner results to CSV">⬇ CSV</button>
+            </div>
+            <div id="scanner-progress-wrap" class="scanner-progress-wrap" style="display: none;">
+                <div class="scanner-progress-meta">
+                    <span id="scanner-progress-text">Idle</span>
+                    <span id="scanner-progress-pct">0%</span>
+                </div>
+                <div class="scanner-progress-track">
+                    <div id="scanner-progress-bar" class="scanner-progress-bar" style="width: 0%;"></div>
+                </div>
+            </div>
+            <div id="scanner-body" class="proventos-modal-body"></div>
+        </div>
+    </div>
+
+    <!-- Conviction Thesis Journal Modal -->
+    <div id="journal-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card" style="max-width: 1120px; width: 95vw;">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.15rem;">📓 Conviction Thesis Journal</h2>
+                    <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;">Document thesis, catalyst, kill switches, and track real return vs. entry</div>
+                </div>
+                <div style="display: flex; gap: 0.35rem; align-items: center; flex-wrap: wrap;">
+                    <button type="button" class="news-filter-pill active" data-journal-status="">All</button>
+                    <button type="button" class="news-filter-pill" data-journal-status="active">Active</button>
+                    <button type="button" class="news-filter-pill" data-journal-status="watching">Watching</button>
+                    <button type="button" class="news-filter-pill" data-journal-status="closed_win">Win</button>
+                    <button type="button" class="news-filter-pill" data-journal-status="closed_loss">Loss</button>
+                    <button type="button" id="journal-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <form id="journal-form" class="journal-form">
+                <input type="hidden" id="jn-id">
+                <input type="hidden" id="jn-entry-risk">
+                <div class="journal-grid-row">
+                    <input type="text" id="jn-ticker" placeholder="Ticker (e.g. VALE3, INTC)" required style="width: 140px;">
+                    <select id="jn-market">
+                        <option value="BR">BR</option>
+                        <option value="US">US</option>
+                    </select>
+                    <select id="jn-status">
+                        <option value="active">Active</option>
+                        <option value="watching">Watching</option>
+                        <option value="closed_win">Closed Win</option>
+                        <option value="closed_loss">Closed Loss</option>
+                    </select>
+                    <input type="date" id="jn-date" title="Entry Date">
+                    <input type="number" id="jn-entry-price" step="any" placeholder="Entry Price" style="width: 110px;">
+                    <input type="number" id="jn-target-price" step="any" placeholder="Target Price" style="width: 110px;">
+                    <input type="number" id="jn-exit-price" step="any" placeholder="Exit Price" title="Exit Price (locks realized return when closed)" style="width: 110px;">
+                    <input type="date" id="jn-exit-date" title="Exit Date">
+                    <input type="number" id="jn-entry-fcf" step="any" placeholder="FCF/EV %" style="width: 92px;">
+                    <input type="number" id="jn-entry-pio" min="0" max="9" step="1" placeholder="F-Score" style="width: 82px;">
+                </div>
+                <div class="journal-grid-row">
+                    <textarea id="jn-thesis" class="journal-textarea" rows="2" placeholder="Investment thesis (why is it cheap & durable cash generator?)"></textarea>
+                    <textarea id="jn-catalyst" class="journal-textarea" rows="2" placeholder="Catalyst (what unlocks value?)"></textarea>
+                    <textarea id="jn-kills" class="journal-textarea" rows="2" placeholder="Kill switches (what proves me wrong?)"></textarea>
+                </div>
+                <div class="journal-grid-row" style="align-items: center;">
+                    <input type="text" id="jn-outcome" placeholder="Outcome / review notes (optional)" style="flex: 1;">
+                    <button type="submit" class="btn btn-primary btn-accent">＋ Save Thesis</button>
+                    <button type="button" id="jn-reset-btn" class="news-filter-pill">Clear</button>
+                    <span id="journal-feedback" style="font-size: 0.72rem; color: var(--text-secondary);"></span>
+                </div>
+            </form>
+            <div id="journal-body" class="proventos-modal-body"></div>
+        </div>
+    </div>
+
     <!-- Per-Ticker 90-Day Filing History Drawer -->
     <div id="ticker-drawer-backdrop" class="ticker-drawer-backdrop" style="display: none;">
         <aside id="ticker-news-drawer" class="ticker-news-drawer" aria-label="Ticker filing history">
@@ -489,8 +614,27 @@
         </aside>
     </div>
 
+    <!-- Side-by-Side Comparison Modal (2 to 4 stocks) -->
+    <div id="compare-modal" class="ticker-drawer-backdrop" style="display: none; justify-content: center; align-items: center;">
+        <div class="proventos-modal-card valuation-modal-card" style="max-width: 1080px; width: 95vw;">
+            <div class="ticker-drawer-header">
+                <div>
+                    <h2 style="margin: 0; font-size: 1.15rem;">⚖️ Comparador Lado a Lado</h2>
+                    <div style="font-size: 0.78rem; color: var(--text-secondary); margin-top: 0.2rem;">Valores em destaque indicam o melhor resultado em cada métrica</div>
+                </div>
+                <div style="display: flex; gap: 0.4rem; align-items: center;">
+                    <button type="button" id="compare-clear-btn" class="news-filter-pill">Limpar seleção</button>
+                    <button type="button" id="compare-close-btn" class="news-filter-pill" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div id="compare-modal-body" class="proventos-modal-body"></div>
+        </div>
+    </div>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
     <script src="https://cdn.jsdelivr.net/npm/marked@15.0.12/marked.min.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@12.2.0/dist/mermaid.min.js" crossorigin="anonymous"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.8/dist/chart.umd.min.js" crossorigin="anonymous"></script>
     <script type="module" src="js/main.js"></script>
 </body>

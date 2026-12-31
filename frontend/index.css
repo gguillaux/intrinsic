@@ -272,9 +272,11 @@ h1, h2, h3, h4, h5, h6, .nav-section-title, .logo h2 {
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    margin-bottom: 1.5rem;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin-bottom: 1.1rem;
     border-bottom: 2px solid var(--border);
-    padding-bottom: 1rem;
+    padding-bottom: 0.85rem;
     z-index: 3;
 }
 
@@ -299,21 +301,9 @@ h1, h2, h3, h4, h5, h6, .nav-section-title, .logo h2 {
 
 .filters-container {
     display: flex;
-    gap: 1rem;
+    gap: 0.55rem;
     align-items: center;
-}
-
-.btn-chat-toggle {
-    white-space: nowrap;
-    border-color: var(--accent);
-    color: var(--accent);
-}
-
-.btn-chat-toggle:hover,
-.btn-chat-toggle.active {
-    background: var(--accent);
-    color: var(--c-black);
-    border-color: var(--accent);
+    flex-wrap: wrap;
 }
 
 .search-box input, .index-select, .date-input {
@@ -1758,473 +1748,103 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     font-size: 0.72rem;
 }
 
-/* --- Embedded Right-Side AI Analyst Chat Drawer --- */
-.ai-chat-drawer {
-    display: none;
-    flex-direction: column;
-    width: 440px;
-    flex-shrink: 0;
-    height: 100vh;
-    background: var(--bg-surface);
-    border-left: 2px solid var(--border);
-    color: var(--text-primary);
-    z-index: 20;
-    overflow: hidden;
-}
-
-.ai-chat-drawer.open {
+/* FII type filter bar & badge */
+.fii-type-bar {
     display: flex;
-}
-
-@media (max-width: 1100px) {
-    .ai-chat-drawer.open {
-        position: fixed;
-        right: 0;
-        top: 0;
-        bottom: 0;
-        width: min(440px, 94vw);
-        z-index: 1200;
-        box-shadow: -8px 0 30px rgba(0, 0, 0, 0.6);
-    }
-}
-
-.ai-chat-header {
-    display: flex;
+    gap: 0.25rem;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.75rem 0.9rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-sidebar);
-    flex-shrink: 0;
 }
 
-.ai-chat-title-wrap {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    min-width: 0;
-}
-
-.ai-chat-title {
-    font-size: 0.9rem;
-    font-weight: 700;
-    color: var(--text-primary);
-    white-space: nowrap;
-}
-
-.ai-chat-status {
-    font-size: 0.66rem;
-    padding: 0.12rem 0.42rem;
-    border-radius: 3px;
+.fii-type-tag {
+    display: inline-block;
+    font-size: 0.62rem;
+    padding: 0.05rem 0.32rem;
+    margin-left: 0.3rem;
     border: 1px solid var(--border);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
 }
 
-.ai-chat-status.connected {
-    color: var(--success);
-    border-color: var(--success);
-    background: rgba(69, 165, 174, 0.12);
-}
-
-.ai-chat-status.disconnected {
-    color: var(--text-secondary);
-}
-
-.ai-chat-header-actions {
+/* Portfolio Modal */
+.portfolio-form {
     display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
     align-items: center;
-    gap: 0.3rem;
-    flex-shrink: 0;
-}
-
-.ai-chat-connect-panel {
-    padding: 0.75rem 0.9rem;
+    padding: 0.7rem 1rem;
     border-bottom: 1px solid var(--border);
     background: var(--bg-surface-hover);
-    flex-shrink: 0;
-    max-height: 52vh;
-    overflow-y: auto;
 }
 
-.ai-chat-provider-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-bottom: 0.65rem;
-}
-
-.ai-chat-provider-pill {
-    font-family: 'Fira Code', monospace;
-    font-size: 0.68rem;
-    padding: 0.25rem 0.48rem;
+.portfolio-form input,
+.portfolio-form select {
     background: var(--bg-surface);
-    color: var(--text-secondary);
     border: 1px solid var(--border);
-    cursor: pointer;
-    transition: all 0.12s;
-}
-
-.ai-chat-provider-pill:hover {
-    border-color: var(--accent);
     color: var(--text-primary);
-}
-
-.ai-chat-provider-pill.active {
-    background: var(--accent);
-    color: var(--c-black);
-    border-color: var(--accent);
-    font-weight: 700;
-}
-
-.ai-chat-oauth-btn {
-    width: 100%;
+    font-family: 'Fira Code', monospace;
     font-size: 0.74rem;
-    padding: 0.45rem 0.7rem;
+    padding: 0.35rem 0.5rem;
 }
 
-.ai-chat-field {
+.portfolio-form #pf-ticker { width: 150px; }
+.portfolio-form #pf-qty,
+.portfolio-form #pf-avg { width: 110px; }
+
+.portfolio-layout {
+    display: flex;
+    gap: 1rem;
+    align-items: flex-start;
+    flex-wrap: wrap;
+}
+
+.portfolio-chart-wrap {
+    width: 210px;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.25rem;
-    margin-bottom: 0.55rem;
-}
-
-.ai-chat-field label {
-    font-size: 0.72rem;
-    color: var(--text-secondary);
-    text-transform: uppercase;
-}
-
-.ai-chat-field-row {
-    display: flex;
-    justify-content: space-between;
     align-items: center;
-}
-
-.ai-chat-key-link {
-    font-size: 0.68rem;
-    color: var(--accent);
-    text-decoration: underline;
-}
-
-.ai-chat-field input {
-    background: var(--bg-surface);
+    padding: 0.5rem;
     border: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+}
+
+.val-history-wrap {
+    margin-top: 0.9rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+    height: 140px;
+}
+
+/* --- Deep Value Strategy, Audit, Scanner & Journal --- */
+.dv-toolbar-select {
+    background: var(--bg-surface-hover);
     color: var(--text-primary);
-    font-family: 'Fira Code', monospace;
-    font-size: 0.76rem;
-    padding: 0.38rem 0.5rem;
-}
-
-.ai-chat-field input:focus {
-    outline: none;
-    border-color: var(--accent);
-}
-
-.ai-chat-env-hint {
-    font-size: 0.68rem;
-    color: var(--success);
-}
-
-.ai-chat-connect-actions {
-    display: flex;
-    gap: 0.4rem;
-    margin-top: 0.35rem;
-}
-
-.ai-chat-connect-actions .btn {
-    font-size: 0.72rem;
-    padding: 0.35rem 0.65rem;
-    flex: 1;
-}
-
-.ai-chat-connect-feedback {
-    margin-top: 0.45rem;
-    font-size: 0.72rem;
-    min-height: 1em;
-}
-
-.ai-chat-connect-feedback.ok {
-    color: var(--success);
-}
-
-.ai-chat-connect-feedback.err {
-    color: var(--c-orange);
-}
-
-.ai-chat-privacy-note {
-    margin-top: 0.4rem;
-    font-size: 0.65rem;
-    color: var(--text-secondary);
-    opacity: 0.85;
-    line-height: 1.35;
-}
-
-.ai-chat-context-bar {
-    padding: 0.5rem 0.9rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--bg-main);
-    flex-shrink: 0;
-}
-
-.ai-chat-context-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.72rem;
-}
-
-.ai-chat-include-label {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    cursor: pointer;
-    color: var(--text-secondary);
-}
-
-.ai-chat-token-est {
-    font-size: 0.66rem;
-    color: var(--accent);
     border: 1px solid var(--border);
-    padding: 0.08rem 0.35rem;
-    white-space: nowrap;
+    font-family: 'Fira Code', monospace;
+    font-size: 0.74rem;
+    padding: 0.36rem 0.55rem;
+    cursor: pointer;
 }
 
-.ai-chat-pinned-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-top: 0.4rem;
-}
-
-.ai-chat-pinned-list:empty {
-    display: none;
-}
-
-.ai-chat-pin-chip {
+.dv-risk-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    font-size: 0.68rem;
-    padding: 0.14rem 0.42rem;
-    border: 1px solid var(--accent);
-    color: var(--accent);
-    background: rgba(236, 161, 58, 0.1);
-}
-
-.ai-chat-pin-remove {
-    background: transparent;
-    border: none;
-    color: inherit;
-    cursor: pointer;
-    font-size: 0.72rem;
-    line-height: 1;
-    padding: 0;
-}
-
-.ai-chat-messages {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 0.85rem 0.9rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-.ai-chat-welcome {
-    border: 1px dashed var(--border);
-    padding: 0.8rem;
-    font-size: 0.76rem;
-    color: var(--text-secondary);
-    line-height: 1.5;
-}
-
-.ai-chat-welcome strong {
-    color: var(--text-primary);
-}
-
-.ai-chat-quick-prompts {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    margin-top: 0.65rem;
-}
-
-.ai-chat-prompt-chip {
-    text-align: left;
-    font-family: 'Fira Code', monospace;
-    font-size: 0.71rem;
-    padding: 0.4rem 0.55rem;
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
+    gap: 0.2rem;
+    font-size: 0.65rem;
+    font-weight: 600;
+    padding: 0.08rem 0.36rem;
+    margin-left: 0.25rem;
     border: 1px solid var(--border);
-    cursor: pointer;
-    transition: all 0.12s;
+    text-transform: uppercase;
+    vertical-align: middle;
 }
+.dv-risk-low { color: #00FF9F; border-color: rgba(0, 255, 159, 0.45); background: rgba(0, 255, 159, 0.08); }
+.dv-risk-moderate { color: #ECA13A; border-color: rgba(236, 161, 58, 0.5); background: rgba(236, 161, 58, 0.1); }
+.dv-risk-high { color: #D94B2B; border-color: rgba(217, 75, 43, 0.55); background: rgba(217, 75, 43, 0.12); }
 
-.ai-chat-prompt-chip:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-}
-
-.chat-msg {
-    font-size: 0.78rem;
-    line-height: 1.55;
-    padding: 0.6rem 0.75rem;
-    border: 1px solid var(--border);
-    word-wrap: break-word;
-    overflow-wrap: anywhere;
-}
-
-.chat-msg-user {
-    align-self: flex-end;
-    max-width: 88%;
-    background: var(--border);
-    color: var(--bg-surface);
-    border-color: var(--border);
-}
-
-.chat-msg-assistant {
-    align-self: stretch;
-    background: var(--bg-surface-hover);
-    color: var(--text-primary);
-}
-
-.chat-msg-error {
-    border-color: var(--c-orange);
-    color: var(--c-orange);
-    background: rgba(217, 75, 43, 0.1);
-}
-
-.chat-msg-assistant h1,
-.chat-msg-assistant h2,
-.chat-msg-assistant h3,
-.chat-msg-assistant h4 {
-    font-size: 0.82rem;
-    color: var(--accent);
-    margin: 0.55rem 0 0.25rem;
-}
-
-.chat-msg-assistant h1:first-child,
-.chat-msg-assistant h2:first-child,
-.chat-msg-assistant h3:first-child {
-    margin-top: 0;
-}
-
-.chat-msg-assistant ul,
-.chat-msg-assistant ol {
-    margin: 0.3rem 0 0.4rem 1.2rem;
-}
-
-.chat-msg-assistant p {
-    margin: 0.28rem 0;
-}
-
-.chat-msg-assistant code {
-    background: var(--bg-main);
-    padding: 0.08rem 0.28rem;
-    border: 1px solid var(--border);
-    font-size: 0.72rem;
-}
-
-.chat-msg-assistant pre {
-    background: var(--bg-main);
-    border: 1px solid var(--border);
-    padding: 0.5rem;
-    overflow-x: auto;
-    margin: 0.4rem 0;
-}
-
-.chat-msg-assistant pre code {
-    border: none;
-    padding: 0;
-    background: transparent;
-}
-
-.chat-md-table-wrap {
-    overflow-x: auto;
-    margin: 0.4rem 0;
-}
-
-.chat-md-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.69rem;
-}
-
-.chat-md-table th,
-.chat-md-table td {
-    padding: 0.25rem 0.4rem;
-    border: 1px solid var(--border);
-    text-align: left;
-    white-space: nowrap;
-}
-
-.chat-md-table th {
-    background: var(--border);
-    color: var(--bg-surface);
-}
-
-.chat-stream-cursor::after {
-    content: '▍';
-    color: var(--accent);
-    animation: chat-blink 0.9s steps(1) infinite;
-    margin-left: 2px;
-}
-
-@keyframes chat-blink {
-    50% { opacity: 0; }
-}
-
-.ai-chat-composer {
-    padding: 0.65rem 0.9rem 0.85rem;
-    border-top: 1px solid var(--border);
-    background: var(--bg-sidebar);
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-}
-
-.ai-chat-composer textarea {
-    width: 100%;
-    resize: none;
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
-    color: var(--text-primary);
-    font-family: 'Fira Code', monospace;
-    font-size: 0.76rem;
-    padding: 0.48rem 0.55rem;
-    line-height: 1.4;
-}
-
-.ai-chat-composer textarea:focus {
-    outline: none;
-    border-color: var(--accent);
-}
-
-.ai-chat-composer-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.4rem;
-}
-
-.ai-chat-composer-actions .btn {
-    font-size: 0.74rem;
-    padding: 0.35rem 0.85rem;
-}
-
-.ai-chat-stop-btn {
-    border-color: var(--c-orange);
-    color: var(--c-orange);
-}
-
-.ext-link-chat {
+.ext-link-audit {
     background: transparent;
     border: none;
     cursor: pointer;
@@ -2232,150 +1852,291 @@ tbody tr:hover .good-metric, tbody tr:hover .bad-metric {
     padding: 0;
 }
 
-.ai-chat-native-oauth-wrap {
-    margin-bottom: 0.6rem;
-}
-
-.ai-chat-ready-banner {
+.audit-flags-list {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.45rem 0.6rem;
-    margin-bottom: 0.6rem;
-    border: 1px solid var(--success);
-    background: rgba(69, 165, 174, 0.12);
-    color: var(--success);
-    font-size: 0.7rem;
-}
-
-.ai-chat-oauth-btn:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-.ai-chat-oauth-btn:disabled:hover {
-    background: var(--border);
-    color: var(--bg-main);
-    border-color: var(--border);
-}
-
-.ai-chat-oauth-setup {
-    margin-top: 0.35rem;
-    padding: 0.42rem 0.52rem;
-    border: 1px dashed var(--border);
-    background: var(--bg-surface);
-    font-size: 0.64rem;
-    color: var(--text-secondary);
-    line-height: 1.45;
-    word-break: break-word;
-}
-
-.ai-chat-oauth-setup code {
-    color: var(--accent);
-}
-
-.ai-chat-setup-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.4rem;
-    margin-bottom: 0.35rem;
-    font-weight: 700;
-    color: var(--text-primary);
-}
-
-.ai-chat-setup-link {
-    color: var(--accent);
-    text-decoration: underline;
-    font-weight: 400;
-    white-space: nowrap;
-}
-
-.ai-chat-uri-row {
-    display: flex;
-    align-items: center;
+    flex-wrap: wrap;
     gap: 0.35rem;
-    margin: 0.3rem 0;
+    margin: 0.55rem 0 0.85rem;
 }
 
-.ai-chat-uri-row code {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    background: var(--bg-main);
+.audit-flag-chip {
+    font-size: 0.7rem;
+    padding: 0.18rem 0.5rem;
+    border: 1px solid rgba(217, 75, 43, 0.5);
+    color: var(--c-orange);
+    background: rgba(217, 75, 43, 0.1);
+}
+
+.audit-flag-ok {
+    border-color: rgba(0, 255, 159, 0.45);
+    color: #00FF9F;
+    background: rgba(0, 255, 159, 0.08);
+}
+
+.audit-section-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+    margin: 1rem 0 0.45rem;
+}
+
+.audit-catalyst-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.audit-catalyst-item {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.4rem 0.6rem;
     border: 1px solid var(--border);
-    padding: 0.2rem 0.35rem;
-    font-size: 0.62rem;
+    background: var(--bg-surface-hover);
+    font-size: 0.74rem;
 }
 
-.ai-chat-copy-uri-btn {
-    background: transparent;
+.scanner-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.42rem;
+    align-items: center;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+}
+
+.scanner-controls select,
+.scanner-controls input[type="number"],
+.scanner-controls input[type="text"] {
+    background: var(--bg-surface);
     border: 1px solid var(--border);
     color: var(--text-primary);
     font-family: 'Fira Code', monospace;
-    font-size: 0.62rem;
-    padding: 0.18rem 0.42rem;
+    font-size: 0.72rem;
+    padding: 0.32rem 0.45rem;
+}
+
+.scanner-inline-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
     cursor: pointer;
+}
+
+.scanner-sep {
+    width: 1px;
+    height: 20px;
+    background: var(--border);
+    margin: 0 0.15rem;
+}
+
+.scanner-progress-wrap {
+    padding: 0.5rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-main);
+}
+
+.scanner-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    margin-bottom: 0.28rem;
+}
+
+.scanner-progress-track {
+    width: 100%;
+    height: 6px;
+    background: var(--bg-surface-hover);
+    border: 1px solid var(--border);
+    overflow: hidden;
+}
+
+.scanner-progress-bar {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.25s ease;
+}
+
+.journal-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.7rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+}
+
+.journal-grid-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.42rem;
+    align-items: stretch;
+}
+
+.journal-form input,
+.journal-form select,
+.journal-textarea {
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    font-family: 'Fira Code', monospace;
+    font-size: 0.73rem;
+    padding: 0.34rem 0.48rem;
+}
+
+.journal-textarea {
+    flex: 1;
+    min-width: 190px;
+    resize: vertical;
+}
+
+.journal-status-pill {
+    display: inline-block;
+    font-size: 0.65rem;
+    padding: 0.1rem 0.38rem;
+    border: 1px solid var(--border);
+    text-transform: uppercase;
+}
+.journal-status-active { color: #00FF9F; border-color: rgba(0, 255, 159, 0.45); }
+.journal-status-watching { color: #ECA13A; border-color: rgba(236, 161, 58, 0.45); }
+.journal-status-closed_win { color: #45A5AE; border-color: rgba(69, 165, 174, 0.55); }
+.journal-status-closed_loss { color: #D94B2B; border-color: rgba(217, 75, 43, 0.55); }
+
+.dv-arch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    font-size: 0.65rem;
+    padding: 0.08rem 0.38rem;
+    margin-left: 0.25rem;
+    border: 1px solid var(--border);
+    color: var(--accent);
+    background: rgba(236, 161, 58, 0.08);
+    vertical-align: middle;
     white-space: nowrap;
 }
 
-.ai-chat-copy-uri-btn:hover {
-    border-color: var(--accent);
+.audit-checklist-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 0.42rem;
+    margin: 0.5rem 0 0.85rem;
+}
+
+.audit-check-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.14rem;
+    padding: 0.42rem 0.58rem;
+    border: 1px solid var(--border);
+    background: var(--bg-surface-hover);
+    font-size: 0.72rem;
+}
+.audit-check-item.pass { border-color: rgba(0, 255, 159, 0.45); }
+.audit-check-item.fail { border-color: rgba(217, 75, 43, 0.55); }
+.audit-check-label { font-weight: 600; color: var(--text-primary); }
+.audit-check-detail { font-size: 0.66rem; color: var(--text-secondary); }
+
+.scanner-stale-banner {
+    padding: 0.45rem 0.75rem;
+    margin-bottom: 0.6rem;
+    border: 1px solid rgba(236, 161, 58, 0.55);
+    background: rgba(236, 161, 58, 0.1);
+    color: var(--accent);
+    font-size: 0.74rem;
+}
+
+.table-status-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    padding: 0.38rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.ticker-cell.clickable {
+    cursor: pointer;
+}
+.ticker-cell.clickable:hover {
     color: var(--accent);
 }
 
-.ai-chat-oauth-note {
-    margin-top: 0.3rem;
-    font-size: 0.66rem;
-    color: var(--text-secondary);
-    line-height: 1.35;
-}
-
-.ai-chat-manual-details {
-    margin-bottom: 0.5rem;
-    border: 1px dashed var(--border);
-    padding: 0.35rem 0.5rem;
-    background: var(--bg-surface);
-}
-
-.ai-chat-manual-details summary {
+.scanner-sortable {
     cursor: pointer;
-    font-size: 0.7rem;
-    color: var(--text-secondary);
     user-select: none;
 }
-
-.ai-chat-manual-details summary:hover {
+.scanner-sortable:hover {
     color: var(--accent);
 }
 
-.chat-msg-assistant {
-    position: relative;
-}
-
-.chat-msg-toolbar {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 0.4rem;
-    padding-top: 0.25rem;
-    border-top: 1px dashed rgba(255, 255, 255, 0.08);
-}
-
-.chat-copy-btn {
-    background: transparent;
-    border: 1px solid var(--border);
+.compare-table th:first-child,
+.compare-table td:first-child {
+    font-weight: 600;
     color: var(--text-secondary);
-    font-family: 'Fira Code', monospace;
-    font-size: 0.64rem;
-    padding: 0.12rem 0.42rem;
-    cursor: pointer;
-    transition: all 0.12s;
+    white-space: nowrap;
+}
+.compare-best {
+    color: #00FF9F !important;
+    font-weight: 700;
+    background: rgba(0, 255, 159, 0.08);
 }
 
-.chat-copy-btn:hover {
-    border-color: var(--accent);
+.journal-alert-chip {
+    display: inline-block;
+    font-size: 0.64rem;
+    font-weight: 600;
+    padding: 0.08rem 0.36rem;
+    margin: 0.15rem 0.2rem 0 0;
+    border: 1px solid rgba(236, 161, 58, 0.55);
     color: var(--accent);
+    background: rgba(236, 161, 58, 0.1);
 }
+.journal-alert-risk_deteriorated {
+    border-color: rgba(217, 75, 43, 0.65);
+    color: var(--c-orange);
+    background: rgba(217, 75, 43, 0.12);
+}
+.journal-alert-target_hit,
+.journal-alert-entry_reached {
+    border-color: rgba(0, 255, 159, 0.5);
+    color: #00FF9F;
+    background: rgba(0, 255, 159, 0.1);
+}
+
+.toast-container {
+    position: fixed;
+    bottom: 1.25rem;
+    right: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    z-index: 9999;
+    pointer-events: none;
+}
+
+.toast-msg {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border: 1px solid var(--accent);
+    padding: 0.55rem 0.9rem;
+    font-family: 'Fira Code', monospace;
+    font-size: 0.76rem;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    opacity: 0.97;
+}
+.toast-msg.toast-error { border-color: var(--c-orange); color: var(--c-orange); }
+.toast-msg.toast-ok { border-color: #00FF9F; color: #00FF9F; }

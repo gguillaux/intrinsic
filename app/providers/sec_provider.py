@@ -32,6 +32,7 @@ SEC_ARCHIVES_BASE = "https://www.sec.gov/Archives/edgar/data"
 _ET_TZ = ZoneInfo("America/New_York")
 _COMPANY_SYNC_DAYS = 7
 _SUBMISSIONS_TTL_SECONDS = 900.0  # 15 minutes
+_SUBMISSIONS_CACHE_MAX = 256
 
 _RATE_LOCK = threading.Lock()
 _MIN_INTERVAL = 1.0 / 8.0  # 8 req/sec max (safely under SEC's 10 req/sec cap)
@@ -39,6 +40,17 @@ _LAST_REQ_TS = 0.0
 
 _SUBMISSIONS_CACHE: Dict[str, Tuple[List[Dict[str, Any]], float]] = {}
 _SUBMISSIONS_LOCK = threading.Lock()
+
+
+def _prune_submissions_cache(now: float) -> None:
+    expired = [k for k, (_, ts) in _SUBMISSIONS_CACHE.items() if (now - ts) >= _SUBMISSIONS_TTL_SECONDS]
+    for k in expired:
+        _SUBMISSIONS_CACHE.pop(k, None)
+    if len(_SUBMISSIONS_CACHE) >= _SUBMISSIONS_CACHE_MAX:
+        overflow = len(_SUBMISSIONS_CACHE) - _SUBMISSIONS_CACHE_MAX + 1
+        oldest = sorted(_SUBMISSIONS_CACHE.keys(), key=lambda k: _SUBMISSIONS_CACHE[k][1])[:overflow]
+        for k in oldest:
+            _SUBMISSIONS_CACHE.pop(k, None)
 
 
 def get_sec_user_agent() -> str:
@@ -239,6 +251,7 @@ def fetch_company_submissions(cik: str, ticker: str, use_cache: bool = True) -> 
         return []
 
     with _SUBMISSIONS_LOCK:
+        _prune_submissions_cache(now)
         _SUBMISSIONS_CACHE[padded] = (filings, now)
     return filings
 

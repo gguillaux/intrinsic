@@ -1,11 +1,11 @@
 # Backlog
 
-## Future Development Items
+## Next Roadmap Items
 
-1. **Replace Mock Index Data**: Integrate a reliable, real-world API or build a robust scraper to replace the mock data currently used in `app/services/index_service.py` for B3 index compositions (IBOV, IFIX, SMLL, IDIV, IBRX).
-2. **Dynamic Tickers Endpoint**: Allow users to query and track dynamic lists of stocks/REITs and save them to a user-specific portfolio or database.
-3. **Frontend Integration**: Complete the frontend dashboard to display the valuation metrics fetched by the backend in a responsive, modern SPA.
-4. **Resilient Scraping**: StatusInvest scraping is prone to blocking; implement better error handling, retries, headers rotation, or migrate to an official financial data API.
-5. **Database Enhancements**: Move from SQLite to a more robust database like PostgreSQL, especially if the volume of historical valuation data grows.
-6. **Authentication & Authorization**: Implement user accounts (e.g., using JWTs) to secure private portfolios.
-7. **Automated Testing**: Introduce `pytest` for unit testing the data service logic and API endpoints.
+1. **Multi-Period Valuation Bands**: Extend `MetricSnapshot` visualizations to show 25th/50th/75th historical percentile bands for P/E, P/VP, and Dividend Yield inside the Ticker Drawer.
+2. **FII Weight Profiles by Type**: Offer distinct ranking weight presets for **Tijolo** (cap rate, vacancy, P/VP, FFO yield) vs. **Papel/CRI** (yield spread over NTN-B/CDI, P/VP, FFO payout).
+3. **Price & Valuation Alerts**: Extend the existing browser notification polling (`/api/news/new`) to trigger alerts when tracked assets cross below Ceiling Price or reach a configurable Margin of Safety threshold.
+4. **Portfolio Target Rebalancing**: Add target allocation weights per asset class/sector inside Portfolio Mode and highlight overweight/underweight positions with suggested contribution amounts.
+5. **Frontend Lint in CI**: Add a lightweight ESLint config (`no-undef`, `no-unused-vars`) in `.github/workflows/ci.yml` alongside the existing Node ESM syntax check and `pytest`/`ruff`.
+6. **Subresource Integrity (SRI)**: Pin `integrity` hashes for CDN scripts (`marked`, `mermaid`, `chart.js`) in `frontend/index.html`.
+7. **CVM / Official Filing PDF Extraction**: Parse structured dividend amounts directly from CVM IPE/FRE PDFs when Fundamentus lags newly announced proventos.

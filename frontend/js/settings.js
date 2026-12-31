@@ -2,8 +2,9 @@
  * Global Configuration Modal: Excel-like 4-column Ticker Sheet, live BCB macro
  * placeholders, theme toggle, and cache purge.
  */
+import { resetAboutTheme } from './about.js';
 import { API_BASE, callbacks, dom, state } from './state.js';
-import { parseCsvTickers } from './utils.js';
+import { getAdminHeaders, parseCsvTickers, showToast } from './utils.js';
 
 const SHEET_COLS = ['cfg_br', 'cfg_us', 'cfg_fiis', 'cfg_reits'];
 const SHEET_PLACEHOLDERS = { cfg_br: 'PETR4', cfg_us: 'AAPL', cfg_fiis: 'HGLG11', cfg_reits: 'O' };
@@ -21,6 +22,7 @@ export function initSettingsModal() {
     const cSpread = document.getElementById('config-spread');
     const cIpca = document.getElementById('config-ipca');
     const cSelic = document.getElementById('config-selic');
+    const cAdminKey = document.getElementById('config-admin-key');
 
     const sheetData = { cfg_br: [], cfg_us: [], cfg_fiis: [], cfg_reits: [] };
     const sheetSortDir = { cfg_br: null, cfg_us: null, cfg_fiis: null, cfg_reits: null };
@@ -210,6 +212,7 @@ export function initSettingsModal() {
         cSpread.value = localStorage.getItem('cfg_spread') || '';
         cIpca.value = localStorage.getItem('cfg_ipca') || '';
         cSelic.value = localStorage.getItem('cfg_selic') || '';
+        if (cAdminKey) cAdminKey.value = sessionStorage.getItem('intrinsic_admin_api_key') || '';
         fetch(`${API_BASE}/macro`)
             .then(r => (r.ok ? r.json() : null))
             .then(macro => {
@@ -226,7 +229,7 @@ export function initSettingsModal() {
 
     settingsCancel.addEventListener('click', () => { settingsModal.style.display = 'none'; });
 
-    settingsSave.addEventListener('click', () => {
+    settingsSave.addEventListener('click', async () => {
         SHEET_COLS.forEach(k => {
             const cleaned = parseCsvTickers(sheetData[k].join(','));
             localStorage.setItem(k, cleaned.join(', '));
@@ -235,15 +238,27 @@ export function initSettingsModal() {
         localStorage.setItem('cfg_spread', cSpread.value.trim());
         localStorage.setItem('cfg_ipca', cIpca.value.trim());
         localStorage.setItem('cfg_selic', cSelic.value.trim());
+        if (cAdminKey) {
+            const adminVal = cAdminKey.value.trim();
+            if (adminVal) sessionStorage.setItem('intrinsic_admin_api_key', adminVal);
+            else sessionStorage.removeItem('intrinsic_admin_api_key');
+        }
 
         const cacheHours = parseInt(cCache.value.trim(), 10) || 24;
         localStorage.setItem('cfg_cache_hours', cacheHours);
 
-        fetch(`${API_BASE}/cache/config`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ hours: cacheHours }),
-        }).catch(err => console.error('Failed to update cache config', err));
+        try {
+            const resp = await fetch(`${API_BASE}/cache/config`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
+                body: JSON.stringify({ hours: cacheHours }),
+            });
+            if (!resp.ok) {
+                console.warn(`Cache config update returned HTTP ${resp.status}`);
+            }
+        } catch (err) {
+            console.error('Failed to update cache config', err);
+        }
 
         settingsModal.style.display = 'none';
         callbacks.loadTabData(state.currentTab);
@@ -252,7 +267,7 @@ export function initSettingsModal() {
     clearCacheBtn.addEventListener('click', async () => {
         clearCacheBtn.textContent = 'PURGING...';
         try {
-            await fetch(`${API_BASE}/cache/clear`, { method: 'POST' });
+            await fetch(`${API_BASE}/cache/clear`, { method: 'POST', headers: { ...getAdminHeaders() } });
             clearCacheBtn.textContent = 'CLEARED!';
             setTimeout(() => { clearCacheBtn.textContent = '[ PURGE CACHE ]'; }, 1500);
         } catch (err) {
@@ -266,5 +281,87 @@ export function initSettingsModal() {
         document.body.classList.toggle('theme-dark', !isDark);
         document.body.classList.toggle('theme-light', isDark);
         localStorage.setItem('theme', isDark ? 'light' : 'dark');
+        resetAboutTheme();
     });
+
+    // Local Backup Export / Restore (watchlists + settings + portfolio + thesis journal)
+    const backupExportBtn = document.getElementById('backup-export-btn');
+    const backupImportBtn = document.getElementById('backup-import-btn');
+    const backupFileInput = document.getElementById('backup-file-input');
+    const BACKUP_LS_KEYS = [
+        'cfg_br', 'cfg_us', 'cfg_fiis', 'cfg_reits',
+        'cfg_ntnb', 'cfg_spread', 'cfg_selic', 'cfg_ipca',
+        'cfg_cache_hours', 'stocks_strategy',
+    ];
+
+    if (backupExportBtn) {
+        backupExportBtn.addEventListener('click', async () => {
+            try {
+                const resp = await fetch(`${API_BASE}/backup`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const serverData = await resp.json();
+                const settings = {};
+                BACKUP_LS_KEYS.forEach(k => {
+                    const v = localStorage.getItem(k);
+                    if (v !== null) settings[k] = v;
+                });
+                const payload = {
+                    version: 1,
+                    exported_at: new Date().toISOString(),
+                    settings,
+                    positions: serverData.positions || [],
+                    theses: serverData.theses || [],
+                };
+                const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `intrinsic_backup_${new Date().toISOString().split('T')[0]}.json`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                showToast(`Backup salvo (${payload.positions.length} posições, ${payload.theses.length} teses).`, 'ok');
+            } catch (err) {
+                showToast(`Erro no backup: ${err.message}`, 'error');
+            }
+        });
+    }
+
+    if (backupImportBtn && backupFileInput) {
+        backupImportBtn.addEventListener('click', () => backupFileInput.click());
+        backupFileInput.addEventListener('change', async () => {
+            const file = backupFileInput.files?.[0];
+            backupFileInput.value = '';
+            if (!file) return;
+            try {
+                const parsed = JSON.parse(await file.text());
+                if (parsed.settings && typeof parsed.settings === 'object') {
+                    BACKUP_LS_KEYS.forEach(k => {
+                        if (parsed.settings[k] !== undefined && parsed.settings[k] !== null) {
+                            localStorage.setItem(k, String(parsed.settings[k]));
+                        }
+                    });
+                }
+                const resp = await fetch(`${API_BASE}/backup/restore`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
+                    body: JSON.stringify({
+                        positions: Array.isArray(parsed.positions) ? parsed.positions : [],
+                        theses: Array.isArray(parsed.theses) ? parsed.theses : [],
+                    }),
+                });
+                const res = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw new Error(res.detail || `HTTP ${resp.status}`);
+                callbacks.refreshUserBadges();
+                showToast(
+                    `Restaurado: ${res.restored_positions || 0} posições, ${res.restored_theses || 0} teses (${res.skipped_theses || 0} duplicadas ignoradas).`,
+                    'ok',
+                    4500,
+                );
+            } catch (err) {
+                showToast(`Falha ao restaurar: ${err.message}`, 'error');
+            }
+        });
+    }
 }

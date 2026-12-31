@@ -54,7 +54,7 @@ def test_resolve_price_helper():
 
 def test_earnings_yield_calculation():
     from app.providers.yfinance_provider import populate_fundamentals
-    
+
     # Positive EPS & Price
     data = {"price": 50.0}
     populate_fundamentals(data, {"trailingEps": 5.0})
@@ -135,8 +135,8 @@ def test_compute_magic_formula_inputs_fallbacks_and_guards():
     info_fx["currency"] = "BRL"
     with patch("app.providers.yfinance_provider.get_fx_rate", return_value=5.0):
         res_fx = compute_magic_formula_inputs(info_fx, fin, qf, bs)
-        # EBIT 500 * 5.0 = 2500 BRL / EV 5000 BRL = 50.0%
-        assert res_fx["ebit_ev"] == 50.0
+        # EBIT 500 * 5.0 = 2500 BRL; EV = 4000 + (1500 - 500) * 5.0 = 9000 BRL -> 27.78%
+        assert res_fx["ebit_ev"] == 27.78
         assert res_fx["fx_rate"] == 5.0
         assert res_fx["fx_pair"] == "USD→BRL"
         assert res_fx["roc_gb"] == 12.5
